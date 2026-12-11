@@ -15,6 +15,8 @@ from ...database.models import Offer
 from ...services.itad import ITADClient
 from ...services.normalizer import normalize_title
 from ...services.price_compare import build_comparison, comparison_text
+from ..i18n import t
+from .common import user_lang
 
 router = Router()
 # user ids waiting to type a game name after tapping 🔍 بحث
@@ -23,10 +25,10 @@ PENDING_SEARCH: set[int] = set()
 
 @router.message(Command("search"))
 async def cmd_search(message: Message, cache, session_factory, settings):
-    lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+    lang = await user_lang(session_factory, message.from_user.id,
+                           (message.from_user.language_code or "ar")[:2])
     query = message.text.partition(" ")[2].strip() if message.text else ""
     if not query:
-        from ..i18n import t
         await message.answer(t("search_prompt", lang))
         return
     await _run_search(message, query, lang, cache, session_factory, settings)
@@ -40,7 +42,8 @@ async def on_search_text(message: Message, cache, session_factory, settings):
     if message.from_user.id in _WISH_PENDING:
         return  # wishlist-add flow owns this message
     PENDING_SEARCH.discard(message.from_user.id)
-    lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+    lang = await user_lang(session_factory, message.from_user.id,
+                           (message.from_user.language_code or "ar")[:2])
     await _run_search(message, (message.text or "").strip(), lang,
                       cache, session_factory, settings)
 
@@ -85,7 +88,7 @@ async def _run_search(message: Message, query: str, lang: str, cache,
                          "current_price": offer.current_price, "currency": offer.currency,
                          "discount_pct": offer.discount_pct, "store_url": offer.store_url})
     if not rows:
-        await message.answer("❌ " + ("مفيش نتيجة للاسم ده." if lang == "ar" else "No result for that name."))
+        await message.answer(t("search_no_result", lang))
         return
     text = comparison_text(build_comparison(title, rows), lang)
     cache.set(cache_key, text, ttl=900)

@@ -10,8 +10,9 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from ..bot.i18n import t
 from ..database import repositories as repo
-from ..database.models import Offer, User, UserClaim
+from ..database.models import Offer, User, UserClaim, UserPref
 from ..utils.formatting import offer_card_text
 from .notifications import BroadcastQueue
 
@@ -41,19 +42,22 @@ async def check_expiry_alerts(session_factory, bot) -> int:
                 # Offer is inside this window and the flag is not set yet
                 claimed_ids = {r[0] for r in (await session.execute(
                     select(UserClaim.user_id).where(UserClaim.offer_id == offer.id))).all()}
-                text = (f"⏰ <b>{'باقي 24 ساعة' if kind == '24h' else 'باقي 6 ساعات' if kind == '6h' else 'باقي ساعة واحدة'}!</b>\n\n"
-                        + offer_card_text({"title": offer.title, "platform": offer.platform,
-                                           "original_price": offer.original_price, "currency": offer.currency,
-                                           "discount_pct": offer.discount_pct, "ends_at": offer.ends_at,
-                                           "description": offer.description,
-                                           "genres": [g for g in (offer.genres or '').split(',') if g],
-                                           "store_url": offer.store_url, "kind": offer.kind,
-                                           "free_to_keep": offer.free_to_keep}, "ar"))
                 for user in users:
                     if user.id in claimed_ids:
                         continue
                     if await repo.already_notified(session, user.id, offer.id, kind):
                         continue
+                    pref = await session.get(UserPref, user.id)
+                    lang = (pref.language if pref else None) or user.language or "ar"
+                    header = {"24h": "alert_24h", "6h": "alert_6h", "1h": "alert_1h"}[kind]
+                    text = (f"⏰ <b>{t(header, lang)}!</b>\n\n"
+                            + offer_card_text({"title": offer.title, "platform": offer.platform,
+                                               "original_price": offer.original_price, "currency": offer.currency,
+                                               "discount_pct": offer.discount_pct, "ends_at": offer.ends_at,
+                                               "description": offer.description,
+                                               "genres": [g for g in (offer.genres or '').split(',') if g],
+                                               "store_url": offer.store_url, "kind": offer.kind,
+                                               "free_to_keep": offer.free_to_keep}, lang))
                     if await queue.send_one(user.id, text):
                         await repo.mark_notified(session, user.id, offer.id, kind)
                         sent += 1

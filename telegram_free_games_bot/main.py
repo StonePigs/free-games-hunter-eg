@@ -34,22 +34,28 @@ logger = logging.getLogger(__name__)
 
 
 async def on_new_offers(bot: Bot, sf, settings, new_offers: list[dict]) -> None:
+    from .bot.i18n import t
+    from .services.channel_settings import get_channel_settings
+
     queue = BroadcastQueue(bot)
     async with sf() as session:
+        channel_cfg = await get_channel_settings(session)
         users = list((await session.execute(
             select(User).where(User.subscribed.is_(True), User.is_banned.is_(False))
         )).scalars().all())
+        prefs = {u.id: await session.get(UserPref, u.id) for u in users}
         for cand in new_offers:
-            text = offer_card_text({**cand, "genres": cand.get("genres") or []}, "ar")
-            # 1) Channel post (public channel)
-            if settings.channel_chat_id:
+            # 1) Channel post (public channel, channel language, if enabled)
+            if settings.channel_chat_id and channel_cfg["instant_posts"]:
+                text = offer_card_text({**cand, "genres": cand.get("genres") or []},
+                                       channel_cfg["lang"])
                 try:
                     await bot.send_message(settings.channel_chat_id, text)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Channel post failed: %s", exc)
             # 2) DM notifications (per-platform prefs, no duplicates)
             for user in users:
-                pref = await session.get(UserPref, user.id)
+                pref = prefs.get(user.id)
                 if pref and not getattr(pref, f"notify_{cand['platform']}", True):
                     continue
                 if await repo.already_notified(session, user.id, cand["id"], "new"):
@@ -58,15 +64,23 @@ async def on_new_offers(bot: Bot, sf, settings, new_offers: list[dict]) -> None:
                 msg = offer_card_text({**cand, "genres": cand.get("genres") or []}, lang)
                 if await queue.send_one(user.id, msg):
                     await repo.mark_notified(session, user.id, cand["id"], "new")
-            # 3) Wishlist matches (any threshold)
+            # 3) Wishlist matches (any threshold, in each user's language)
             items = list((await session.execute(select(WishlistItem))).scalars().all())
             by_user: dict[int, list] = {}
             for item in items:
                 by_user.setdefault(item.user_id, []).append(item)
             for user_id, user_items in by_user.items():
+                user = next((u for u in users if u.id == user_id), None)
+                lang = ((prefs.get(user_id).language if prefs.get(user_id) else None)
+                        or (user.language if user else None) or "ar")
+                text = offer_card_text({**cand, "genres": cand.get("genres") or []}, lang)
                 for match in match_wishlist(cand, user_items):
                     kind = match["alert_kind"]
-                    label = "🎁 مجانية الآن!" if kind == "free" else f"💸 خصم {cand.get('discount_pct')}% على لعبة من أمنياتك!"
+                    if kind == "free":
+                        label = t("wishlist_alert_free", lang)
+                    else:
+                        label = t("wishlist_alert_discount", lang,
+                                  pct=cand.get("discount_pct"))
                     await queue.send_one(user_id, f"{label}\n\n{text}")
 
 
@@ -126,7 +140,12 @@ async def main() -> None:
     async def _on_new(new_offers):
         await on_new_offers(bot, sf, settings, new_offers)
 
-    scheduler = build_scheduler(settings, sf, itad, on_new_offers=_on_new)
+    async def _on_digest():
+        from .services.digest import send_digest
+        await send_digest(bot, sf, settings)
+
+    scheduler = build_scheduler(settings, sf, itad, on_new_offers=_on_new,
+                                on_digest=_on_digest)
     dp["scheduler"] = scheduler
     # Expiry alerts every hour (24h/6h/1h), wired here so the scheduler
     # module stays free of Telegram imports.
@@ -134,6 +153,10 @@ async def main() -> None:
     scheduler.add_job(lambda: check_expiry_alerts(sf, bot), IntervalTrigger(hours=1),
                       id="expiry_alerts", replace_existing=True)
     scheduler.start()
+    # Align the digest job with the DB-configured time (the admin panel
+    # may have changed it since the last start).
+    from .scheduler.jobs import apply_digest_time
+    await apply_digest_time(scheduler, sf)
     logger.info("Free Games Hunter started — channel %s", settings.channel_chat_id)
     try:
         await dp.start_polling(bot)

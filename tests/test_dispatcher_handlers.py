@@ -27,6 +27,7 @@ class StubSession(BaseSession):
         super().__init__()
         self.calls: list[str] = []
         self.texts: list[str] = []
+        self.edits: list[str] = []
 
     async def close(self):
         pass
@@ -36,6 +37,8 @@ class StubSession(BaseSession):
         self.calls.append(name)
         if name == "sendMessage":
             self.texts.append(getattr(method, "text", "") or "")
+        if name in ("editMessageText", "editMessageCaption"):
+            self.edits.append(getattr(method, "text", "") or getattr(method, "caption", "") or "")
         if name == "getChatMember":
             # a raw dict comes back unparsed (member.status then raises
             # AttributeError and the subscription gate treats everyone as
@@ -141,9 +144,8 @@ async def test_check_join_callback_answers(dp):
 @pytest.mark.asyncio
 async def test_menu_buttons_render_real_views(dp):
     # v1.1.0: menu buttons must render their view, not reply
-    # "Use the command: /free". menu:settings shows the settings view,
-    # menu:free shows the offers view (empty DB -> no-offers message),
-    # menu:main edits the message back to the main menu.
+    # "Use the command: /free". v1.2.0: every menu view edits the SAME
+    # message in place — settings/free/main all edit, none sends new.
     session = StubSession()
     bot = _bot(session)
     for cb_id, data, update_id in (
@@ -152,11 +154,33 @@ async def test_menu_buttons_render_real_views(dp):
         cb = CallbackQuery(id=cb_id, from_user=_user(), chat_instance="ci",
                            data=data, message=_msg("x"))
         await dp.feed_update(bot, Update(update_id=update_id, callback_query=cb))
-    assert session.calls.count("sendMessage") >= 2, session.calls
+    assert "editMessageText" in session.calls, session.calls
+    assert session.calls.count("sendMessage") == 0, session.calls
     cb = CallbackQuery(id="cb-menu-3", from_user=_user(), chat_instance="ci",
                        data="menu:main", message=_msg("x"))
     await dp.feed_update(bot, Update(update_id=22, callback_query=cb))
     assert "editMessageText" in session.calls, session.calls
+
+
+@pytest.mark.asyncio
+async def test_menu_settings_language_returns_to_settings(dp):
+    # v1.2.0: settings -> language -> pick English -> back to the
+    # SETTINGS view, all in the same message, in the new language.
+    session = StubSession()
+    bot = _bot(session)
+    _clear_cooldowns(dp)
+    for cb_id, data, update_id in (
+            ("cb-nav-1", "menu:settings", 60),
+            ("cb-nav-2", "menu:language", 61),
+            ("cb-nav-3", "lang:en", 62)):
+        cb = CallbackQuery(id=cb_id, from_user=_user(), chat_instance="ci",
+                           data=data, message=_msg("x"))
+        await dp.feed_update(bot, Update(update_id=update_id, callback_query=cb))
+    assert session.calls.count("sendMessage") == 0, session.calls
+    assert len(session.edits) >= 3, session.edits
+    # the last edit is the settings view, now in English
+    assert "Settings" in session.edits[-1], session.edits
+    assert "Steam" in session.edits[-1], session.edits
 
 
 @pytest.mark.asyncio

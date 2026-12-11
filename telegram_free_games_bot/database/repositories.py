@@ -21,6 +21,11 @@ DEFAULT_CONFIG = {
     "digest_time": "19:00",
     "default_region": "EG",
     "default_language": "ar",
+    # Channel control (admin panel, live): posts are English by default
+    # because the channel audience is English-first (owner's choice).
+    "channel_lang": "en",
+    "channel_instant_posts": "true",
+    "channel_digest": "true",
 }
 
 SCAN_MINIMUMS = {"epic": 5, "steam": 10, "gog": 10}

@@ -17,6 +17,8 @@ from ...database import repositories as repo
 from ...database.models import WishlistItem
 from ...services.normalizer import normalize_title
 from ..i18n import t
+from ..keyboards.common import back_keyboard
+from .common import show, user_lang
 
 router = Router()
 # user_id -> title waiting for a threshold choice
@@ -24,8 +26,9 @@ _PENDING: dict[int, str] = {}
 
 
 @router.message(Command("wishlist"))
-async def cmd_wishlist(message: Message, session_factory, settings):
-    lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+async def cmd_wishlist(message: Message, session_factory, settings, edit: bool = False):
+    lang = await user_lang(session_factory, message.from_user.id,
+                           (message.from_user.language_code or "ar")[:2])
     text = (message.text or "").strip()
     # menu buttons address this handler with the menu message — its text
     # is not a command, so always show the list in that case
@@ -43,17 +46,17 @@ async def cmd_wishlist(message: Message, session_factory, settings):
                 select(WishlistItem).where(WishlistItem.user_id == message.from_user.id)
             )).scalars().all()
             if limit is not None and len(count) >= limit:
-                await message.answer(t("wishlist_limit", lang, limit=limit))
+                await show(message, t("wishlist_limit", lang, limit=limit),
+                           reply_markup=back_keyboard(lang), edit=edit)
                 return
             _PENDING[message.from_user.id] = title
             kb = InlineKeyboardBuilder()
             for pct in (100, 90, 75, 50):
                 kb.button(text=f"{pct}%", callback_data=f"wish:threshold:{pct}")
-            kb.button(text="⬅️ " + ("القائمة الرئيسية" if lang == "ar" else "Main menu"),
-                      callback_data="menu:main")
+            kb.button(text="⬅️ " + t("menu_main", lang), callback_data="menu:main")
             kb.adjust(4)
-            await message.answer("🔔 " + ("نبهك عند خصم كام؟" if lang == "ar" else "Alert at which discount?"),
-                                 reply_markup=kb.as_markup())
+            await show(message, t("wishlist_ask_threshold", lang),
+                       reply_markup=kb.as_markup(), edit=edit)
             return
         if sub in ("remove", "del", "rm") and len(parts) > 2:
             title = parts[2].strip()
@@ -63,24 +66,28 @@ async def cmd_wishlist(message: Message, session_factory, settings):
             if row:
                 await session.delete(row)
                 await session.commit()
-                await message.answer("🗑 " + ("اتحذفت." if lang == "ar" else "Removed."))
+                await show(message, t("wishlist_removed", lang),
+                           reply_markup=back_keyboard(lang), edit=edit)
             else:
-                await message.answer("❌ " + ("مش موجودة في قائمتك." if lang == "ar" else "Not in your list."))
+                await show(message, t("wishlist_not_found", lang),
+                           reply_markup=back_keyboard(lang), edit=edit)
             return
         items = list((await session.execute(
             select(WishlistItem).where(WishlistItem.user_id == message.from_user.id))).scalars().all())
     if not items:
-        await message.answer(t("wishlist_empty", lang))
+        await show(message, t("wishlist_empty", lang),
+                   reply_markup=back_keyboard(lang), edit=edit)
         return
     lines = ["📝 <b>Wishlist</b>"]
     for item in items:
         lines.append(f"• {item.title} — ≥{item.min_discount_pct}%")
-    await message.answer("\n".join(lines))
+    await show(message, "\n".join(lines), reply_markup=back_keyboard(lang), edit=edit)
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("wish:threshold:"))
 async def cb_threshold(callback: CallbackQuery, session_factory):
-    lang = (callback.from_user.language_code or "ar")[:2]
+    lang = await user_lang(session_factory, callback.from_user.id,
+                           (callback.from_user.language_code or "ar")[:2])
     title = _PENDING.pop(callback.from_user.id, None)
     if not title:
         await callback.answer()

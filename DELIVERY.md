@@ -369,3 +369,89 @@ Two live findings from the owner's own testing, both fixed:
   real handler functions.
 
 Tests: **60 passed**.
+
+**Live:** deployed 2026-12-11 22:41 EET, Railway deployment `eebaccf4`
+(commit `a948755`), /health OK, clean start, no NoneType errors. The
+v1.1.0 deployment is REMOVED; only one active deployment.
+
+## v1.2.0 — full channel control, single-message UI, savings fix, language purity (built 2026-12-11 ~23:00)
+
+The owner's brief: channel posts in English and properly ordered, full
+admin control over what the bot posts and when, welcome post + channel
+description + logo, one-message navigation (settings used to open a new
+message), the claim/savings bug, and mixed Arabic/English strings.
+
+### Channel control system (new — admin panel, all live, no restart)
+- New DB-backed channel settings (`admin_config`): `channel_lang`
+  (default **en** — the owner's explicit choice), `channel_instant_posts`
+  (on/off), `channel_digest` (on/off), `digest_time` (HH:MM, default
+  19:00). New admin section 📺 Channel settings: language toggle,
+  instant-posts toggle, digest toggle, digest time buttons
+  (12:00/18:00/19:00/21:00 — reschedules the CronTrigger live via
+  `apply_digest_time`), and a test-post button.
+- The daily digest was a **log stub** (`digest_job` only logged "wired
+  by bot layer") — it never posted anything. Now real: `services/
+  digest.py` builds the digest ordered by ending time, soonest first,
+  in the channel language, with store links; skipped when disabled or
+  when there are no active offers. `build_scheduler` takes an
+  `on_digest` callback; `main.py` wires it and aligns the job with the
+  DB time at startup.
+- Channel posts now use the channel language (were hardcoded Arabic in
+  `main.py:on_new_offers`) and respect the instant-posts toggle.
+
+### Savings bug — root cause + fix
+- Root cause: Epic vault offers are inserted with original_price 0.0
+  (the feed carries no price), so claiming one recorded a claim worth
+  0 — "claimed it" showed, /mysavings stayed 0.
+- Fix in three layers: (1) `cb_claim` resolves the real price from
+  ITAD at claim time and updates the offer row first
+  (`services/price_resolve.py` — never invents a price, no match ->
+  None); (2) `user_savings` now returns (total, count, unknown) and
+  falls back to the offer's CURRENT price for claims recorded at 0
+  (LEFT join, so claims survive a removed offer row); /mysavings shows
+  an honest note for claims whose price is still unknown instead of
+  silently showing 0; (3) admin "💰 Fix prices" button re-resolves all
+  zero-price offers via ITAD and backfills their claims — this repairs
+  the existing Skull and Bones claim.
+
+### Single-message navigation
+- New shared helper `show(message, text, kb, edit=...)` in
+  `bot/handlers/common.py`: menu navigation edits the SAME message in
+  place; commands still send new messages. Settings, language, region,
+  savings, wishlist, deals pickers and search prompt all edit in
+  place; language/region pickers return to the Settings view (never to
+  /start or a new message); offer lists edit the menu message into a
+  header with a Back button, then send the cards below; offer details
+  drill in on the same message.
+- New `user_lang()` helper: handlers prefer the user's SAVED language
+  (from /language) over the Telegram app language — previously most
+  handlers ignored /language entirely.
+
+### Language purity
+- All user-facing strings moved into the locales (113 keys each, exact
+  parity — enforced by `tests/test_locales.py`, which also asserts every
+  `t("...")` key used in code exists in both locales, that /help never
+  leaks /status, and that no `t()` call passes `lang=` as a keyword —
+  that exact TypeError shipped in v1.2.0's first draft in four places
+  and was caught by the new test). Commands stay English by design.
+- Fixed along the way: `help_admin` listed /status twice (v1.1.1 edit
+  artifact); expiry alerts were hardcoded Arabic + "ar" card for every
+  user — now per-user language; wishlist DM alerts localized.
+
+### Admin panel v2
+- Users: list of recent users with detail view (language, region,
+  subscribed, status) + Ban/Unban BUTTONS (was /ban command only, and
+  there was no /unban at all — both now exist). Offers: active-offer
+  list with one-tap remove (status -> expired). Every admin view has a
+  Back button; every admin callback is admin-guarded (previously only
+  /admin and /ban checked).
+
+### Channel assets (assets/)
+- `logo.png` — gold controller + crosshair + magnifier on dark navy,
+  "FREE GAMES HUNTER".
+- `welcome-post.md` (English, to pin) and `channel-description.txt`
+  are in assets/; the live channel setup (description, welcome post +
+  pin, channel photo, bot photo) is done with the bot token via the
+  Bot API after this deploy.
+
+Tests: **71 passed**.

@@ -28,11 +28,11 @@ async def test_claim_adds_to_savings_once(session_factory):
         assert await claim_offer(session, 1, 10, 1500.0, "EGP") is True
         assert await claim_offer(session, 1, 10, 1500.0, "EGP") is False  # duplicate
         assert await claim_offer(session, 1, 11, 900.0, "EGP") is True
-        total, count = await user_savings(session, 1)
-        assert total == 2400.0 and count == 2
+        total, count, unknown = await user_savings(session, 1)
+        assert total == 2400.0 and count == 2 and unknown == 0
         assert await is_claimed(session, 1, 10) is True
         assert await unclaim_offer(session, 1, 10) is True
-        total, count = await user_savings(session, 1)
+        total, count, unknown = await user_savings(session, 1)
         assert total == 900.0 and count == 1
 
 
@@ -49,6 +49,31 @@ async def test_offer_insert_dedup(session_factory):
         assert first is not None
         second = await repo.insert_offer_if_new(session, base)
         assert second is None
+
+
+async def test_zero_price_claim_counts_as_unknown(session_factory):
+    """Live Dec 2026 bug: claiming a vault offer (feed price 0) showed
+    'claimed it' but /mysavings stayed 0. The claim counts, its value
+    is honestly 'unknown' until the price is repaired."""
+    from telegram_free_games_bot.database.models import Game, Offer
+    async with session_factory() as session:
+        game = await repo.get_or_create_game(session, "Skull and Bones Deluxe Edition",
+                                             "skull and bones deluxe edition")
+        offer = Offer(game_id=game.id, platform="epic", external_id="skull",
+                      title="Skull and Bones Deluxe Edition", original_price=0.0,
+                      current_price=0.0, currency="EGP", discount_pct=100,
+                      store_url="https://example.com", status="active")
+        session.add(offer)
+        await session.commit()
+        offer_id = offer.id
+        assert await claim_offer(session, 111, offer_id, 0.0, "EGP")
+        total, count, unknown = await user_savings(session, 111)
+        assert count == 1 and unknown == 1 and total == 0.0
+        # the admin "fix prices" flow repairs the offer row later
+        offer.original_price = 29.99
+        await session.commit()
+        total, count, unknown = await user_savings(session, 111)
+        assert count == 1 and unknown == 0 and total == pytest.approx(29.99)
 
 
 async def test_wishlist_limit_default_3_and_admin_unlimited(session_factory):

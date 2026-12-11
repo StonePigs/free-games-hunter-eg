@@ -17,6 +17,33 @@ def _lang(message: Message) -> str:
     return (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
 
 
+async def user_lang(session_factory, user_id: int, fallback: str = "ar") -> str:
+    """The user's SAVED language (from /language), falling back to their
+    Telegram app language. Handlers must prefer this over language_code
+    alone, or /language appears to do nothing."""
+    try:
+        async with session_factory() as session:
+            user = await session.get(User, user_id)
+            if user and user.language in ("ar", "en"):
+                return user.language
+    except Exception:
+        pass
+    return fallback if fallback in ("ar", "en") else "ar"
+
+
+async def show(message: Message, text: str, reply_markup=None, edit: bool = False):
+    """Render one view. Menu navigation (edit=True) edits the SAME
+    message in place — back/forward/settings all live in one message.
+    Commands (edit=False) send a new message as before."""
+    if edit:
+        try:
+            await message.edit_text(text, reply_markup=reply_markup)
+            return
+        except Exception:
+            pass
+    await message.answer(text, reply_markup=reply_markup)
+
+
 async def _ensure_user(message: Message, session_factory):
     sf = session_factory
     async with sf() as session:

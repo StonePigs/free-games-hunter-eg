@@ -38,9 +38,11 @@ async def _run_scan(session_factory, itad: ITADClient, platform: str, region: st
 
 
 def build_scheduler(settings: Settings, session_factory, itad: ITADClient,
-                    on_new_offers=None) -> AsyncIOScheduler:
+                    on_new_offers=None, on_digest=None) -> AsyncIOScheduler:
     """on_new_offers(new_offers) is called (awaited) after each scan that
-    found offers — the bot layer wires it to notifications + channel posts."""
+    found offers — the bot layer wires it to notifications + channel posts.
+    on_digest() is called at the configured digest time — the bot layer
+    wires it to the real digest post (services/digest.py)."""
     sched = AsyncIOScheduler(timezone="Africa/Cairo")
     region = settings.DEFAULT_REGION
 
@@ -56,7 +58,8 @@ def build_scheduler(settings: Settings, session_factory, itad: ITADClient,
                 logger.info("Expired %d offer(s)", count)
 
     async def digest_job():
-        logger.info("Daily digest job (channel + DM opt-in) — wired by bot layer")
+        if on_digest:
+            await on_digest()
 
     sched.add_job(scan_job, IntervalTrigger(minutes=settings.EPIC_SCAN_MINUTES),
                   args=["epic"], id="scan_epic", replace_existing=True)
@@ -69,6 +72,26 @@ def build_scheduler(settings: Settings, session_factory, itad: ITADClient,
     sched.add_job(digest_job, CronTrigger(hour=int(hour), minute=int(minute)),
                   id="daily_digest", replace_existing=True)
     return sched
+
+
+async def apply_digest_time(sched: AsyncIOScheduler, session_factory) -> str:
+    """Re-read digest_time from admin_config and reschedule live.
+    Returns the effective HH:MM. The admin panel calls this — changing
+    the digest time no longer needs a restart or redeploy."""
+    async with session_factory() as session:
+        raw = (await repo.get_config(session, "digest_time") or "19:00").strip() or "19:00"
+    try:
+        hour, minute = (int(p) for p in raw.split(":"))
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError
+    except ValueError:
+        hour, minute = 19, 0
+        raw = "19:00"
+    job = sched.get_job("daily_digest")
+    if job is not None:
+        job.reschedule(trigger=CronTrigger(hour=hour, minute=minute))
+    logger.info("Digest time applied live: %s", raw)
+    return raw
 
 
 async def apply_scan_intervals(sched: AsyncIOScheduler, session_factory) -> dict:
