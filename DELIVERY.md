@@ -336,3 +336,36 @@ Edition on Epic: -100% / $29.99 Free, ends 12/17/2026.
 After this deploy: the next Epic scan (within ~10 min of boot) inserts
 Skull and Bones Deluxe Edition; /free then shows it plus the 2 Steam
 offers. If he wants it immediately, /admin → manual rescan.
+
+## v1.1.1 — /status leak closed + wishlist duplicate crash (built 2026-12-11 ~22:40)
+
+Two live findings from the owner's own testing, both fixed:
+
+### /status leaked internals to everyone
+- `/status` had no admin check: ANY user got user counts, offer counts
+  and per-platform scan internals (timestamps, found/new counts). Worse,
+  `/help` advertised `/status` to everyone. The owner pasted a normal
+  user's /status output proving it (Users: 1, Offers: 3, EPIC/STEAM/GOG
+  scan lines) — that same paste also confirms Skull and Bones IS in the
+  DB (3 active offers = 2 Steam + 1 Epic).
+- Fix: `cmd_status` in `bot/handlers/common.py` now requires
+  `settings.admin_ids` and answers `admin_only` otherwise; `cmd_help`
+  picks `help_admin` (adds /status + /admin) only for admins, plain
+  `help` for everyone else. `/admin` and `/ban` were already gated.
+- Test: non-admin /status gets ⛔ and no stats; non-admin /help has no
+  /status or /admin line; admin /help has both. The test also exposed
+  that the StubSession's getChatMember returned a raw dict (aiogram
+  leaves it unparsed, so `member.status` raised and the subscription
+  gate treated everyone as a non-member) — the stub now returns a real
+  `ChatMemberMember`.
+
+### Duplicate wishlist add crashed
+- Adding the same title twice raised IntegrityError/UniqueViolationError
+  on `uq_wishlist_user_title` in `cb_threshold` (live 2026-12-11:
+  Red Dead Redemption 2) and answered nothing.
+- Fix: `cb_threshold` checks for an existing item first and catches
+  IntegrityError as a backstop; both answer "already in your wishlist"
+  (`wishlist_exists` locale key). Test drives the add twice through the
+  real handler functions.
+
+Tests: **60 passed**.

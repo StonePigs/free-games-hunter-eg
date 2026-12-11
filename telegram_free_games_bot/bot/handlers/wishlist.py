@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from ...database import repositories as repo
 from ...database.models import WishlistItem
@@ -85,9 +86,27 @@ async def cb_threshold(callback: CallbackQuery, session_factory):
         await callback.answer()
         return
     pct = int(callback.data.split(":")[-1])
+    normalized = normalize_title(title)
     async with session_factory() as session:
+        # A duplicate add used to crash with UniqueViolationError on
+        # uq_wishlist_user_title and answer nothing (live 2026-12-11:
+        # Red Dead Redemption 2 added twice). Answer gracefully instead.
+        existing = (await session.execute(
+            select(WishlistItem).where(
+                WishlistItem.user_id == callback.from_user.id,
+                WishlistItem.normalized_title == normalized))).scalar_one_or_none()
+        if existing is not None:
+            await callback.message.edit_text(t("wishlist_exists", lang, title=title))
+            await callback.answer()
+            return
         session.add(WishlistItem(user_id=callback.from_user.id, title=title,
-                                 normalized_title=normalize_title(title), min_discount_pct=pct))
-        await session.commit()
+                                 normalized_title=normalized, min_discount_pct=pct))
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            await callback.message.edit_text(t("wishlist_exists", lang, title=title))
+            await callback.answer()
+            return
     await callback.message.edit_text(t("wishlist_added", lang, title=title, pct=pct))
     await callback.answer()

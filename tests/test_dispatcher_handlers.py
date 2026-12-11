@@ -26,6 +26,7 @@ class StubSession(BaseSession):
     def __init__(self):
         super().__init__()
         self.calls: list[str] = []
+        self.texts: list[str] = []
 
     async def close(self):
         pass
@@ -33,9 +34,17 @@ class StubSession(BaseSession):
     async def make_request(self, bot, method, timeout=None):
         name = method.__api_method__
         self.calls.append(name)
+        if name == "sendMessage":
+            self.texts.append(getattr(method, "text", "") or "")
         if name == "getChatMember":
-            return {"status": "member",
-                    "user": {"id": ADMIN_ID, "is_bot": False, "first_name": "T"}}
+            # a raw dict comes back unparsed (member.status then raises
+            # AttributeError and the subscription gate treats everyone as
+            # a non-member); return a real ChatMember object instead
+            from aiogram.types import ChatMemberMember
+            uid = getattr(method, "user_id", ADMIN_ID)
+            return ChatMemberMember(
+                status="member",
+                user={"id": uid, "is_bot": False, "first_name": "T"})
         if name in ("answerCallbackQuery", "deleteMessage"):
             return True
         # sendMessage / editMessageText / editMessageCaption / sendPhoto ...
@@ -163,6 +172,39 @@ async def test_menu_search_pending_flow(dp):
     # the plain text was consumed as a search (ITAD disabled in this
     # fixture, so it answers "no results") — not ignored
     assert session.calls.count("sendMessage") > sends_before, session.calls
+
+
+def _clear_cooldowns(dp):
+    # the rate-limit middleware is per-dispatcher and its store survives
+    # across tests in this module (shared dp fixture) — clear it so a
+    # re-sent command is not answered with a cooldown instead. In
+    # aiogram 3 the middlewares live in observer.middleware._middlewares.
+    for obs in (dp.message, dp.callback_query):
+        mgr = getattr(obs, "middleware", None)
+        middlewares = getattr(mgr, "_middlewares", []) or []
+        for m in middlewares:
+            store = getattr(m, "_store", None)
+            if isinstance(store, dict):
+                store.clear()
+
+
+@pytest.mark.asyncio
+async def test_status_and_help_hide_admin_commands(dp):
+    # v1.1.1: /status used to leak user/offer counts and scan internals
+    # to ANY user, and /help advertised it. Both must be admin-only now.
+    session = StubSession()
+    bot = _bot(session)
+    _clear_cooldowns(dp)
+    await dp.feed_update(bot, Update(update_id=40, message=_msg("/status", uid=999)))
+    assert any("⛔" in t for t in session.texts), session.texts
+    assert not any("Users:" in t for t in session.texts), session.texts
+    await dp.feed_update(bot, Update(update_id=41, message=_msg("/help", uid=999)))
+    helps = [t for t in session.texts if "الأوامر" in t or "Commands" in t]
+    assert helps and "/status" not in helps[-1] and "/admin" not in helps[-1], session.texts
+    _clear_cooldowns(dp)
+    await dp.feed_update(bot, Update(update_id=42, message=_msg("/help")))
+    helps = [t for t in session.texts if "الأوامر" in t or "Commands" in t]
+    assert "/status" in helps[-1] and "/admin" in helps[-1], session.texts
 
 
 def test_no_handler_uses_data_name():

@@ -6,7 +6,7 @@
   "cooldown": "⏳ Wait {seconds}s before repeating this command.",
   "deals_pick_discount": "💸 Pick a discount:",
   "deals_pick_genre": "🎭 Pick a genre (All first):",
-  "help": "📖 <b>Commands:</b>\n/free — current free offers\n/today — today's offers\n/new — newest offers\n/steam — Steam offers only\n/epic — Epic offers only\n/gog — GOG offers only\n/ending — ending soon\n/hurry — must hurry (under 24h)\n/history — past offers\n/search game name — search + compare platforms\n/deals — big discounts (pick % and genre)\n/wishlist — wishlist (up to 3 games)\n/mysavings — how much did you save?\n/settings — settings\n/language — change language\n/region — change region\n/subscribe — enable notifications\n/unsubscribe — disable notifications\n/status — monitor & source status",
+  "help": "📖 <b>Commands:</b>\n/free — current free offers\n/today — today's offers\n/new — newest offers\n/steam — Steam offers only\n/epic — Epic offers only\n/gog — GOG offers only\n/ending — ending soon\n/hurry — must hurry (under 24h)\n/history — past offers\n/search game name — search + compare platforms\n/deals — big discounts (pick % and genre)\n/wishlist — wishlist (up to 3 games)\n/mysavings — how much did you save?\n/settings — settings\n/language — change language\n/region — change region\n/subscribe — enable notifications\n/unsubscribe — disable notifications",
   "join_button": "📢 Join the channel",
   "join_required": "🔒 To use the bot you must join our channel first:\n\n📢 Our channel: {channel}\n\nJoin, then press «I joined, check».",
   "joined_ok": "✅ Done, welcome! You can use the bot now.",
@@ -23,5 +23,7 @@
   "wishlist_empty": "📝 Your wishlist is empty. Add a game with /wishlist add game name",
   "wishlist_limit": "⚠️ You reached the limit ({limit} games). Remove one first.",
   "search_ask": "🔍 Type the game name:",
-  "custom_pct_bad": "❌ Send a % between 1 and 100, e.g. 80"
+  "custom_pct_bad": "❌ Send a % between 1 and 100, e.g. 80",
+  "help_admin": "📖 <b>Commands:</b>\n/free — current free offers\n/today — today's offers\n/new — newest offers\n/steam — Steam offers only\n/epic — Epic offers only\n/gog — GOG offers only\n/ending — ending soon\n/hurry — must hurry (under 24h)\n/history — past offers\n/search game name — search + compare platforms\n/deals — big discounts (pick % and genre)\n/wishlist — wishlist (up to 3 games)\n/mysavings — how much did you save?\n/settings — settings\n/language — change language\n/region — change region\n/subscribe — enable notifications\n/unsubscribe — disable notifications\n/status — monitor & source status\n/status — monitoring status and sources (admin)\n/admin — admin panel",
+  "wishlist_exists": "⚠️ \"{title}\" is already in your wishlist."
 }

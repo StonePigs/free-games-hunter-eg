@@ -34,9 +34,12 @@ async def cmd_start(message: Message, session_factory):
 
 
 @router.message(Command("help"))
-async def cmd_help(message: Message, session_factory):
+async def cmd_help(message: Message, session_factory, settings):
     lang = await _ensure_user(message, session_factory)
-    await message.answer(t("help", lang))
+    # Admin-only commands (/status, /admin) are listed only for admins —
+    # a normal user must never even learn they exist.
+    key = "help_admin" if message.from_user.id in settings.admin_ids else "help"
+    await message.answer(t(key, lang))
 
 
 @router.message(Command("subscribe"))
@@ -62,8 +65,13 @@ async def cmd_unsubscribe(message: Message, session_factory):
 
 
 @router.message(Command("status"))
-async def cmd_status(message: Message, session_factory):
+async def cmd_status(message: Message, session_factory, settings):
     lang = await _ensure_user(message, session_factory)
+    # Internal monitoring numbers (user counts, offer counts, scan
+    # internals) are admin-only: a normal user must never see them.
+    if message.from_user.id not in settings.admin_ids:
+        await message.answer(t("admin_only", lang))
+        return
     lines = [t("status_title", lang)]
     async with session_factory() as session:
         counts = await repo.count_users(session)
