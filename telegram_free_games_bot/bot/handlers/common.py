@@ -41,7 +41,7 @@ async def cmd_help(message: Message, session_factory):
 
 @router.message(Command("subscribe"))
 async def cmd_subscribe(message: Message, session_factory):
-    lang = await _ensure_user(message, data)
+    lang = await _ensure_user(message, session_factory)
     async with session_factory() as session:
         user = await session.get(User, message.from_user.id)
         if user:
@@ -52,7 +52,7 @@ async def cmd_subscribe(message: Message, session_factory):
 
 @router.message(Command("unsubscribe"))
 async def cmd_unsubscribe(message: Message, session_factory):
-    lang = await _ensure_user(message, data)
+    lang = await _ensure_user(message, session_factory)
     async with session_factory() as session:
         user = await session.get(User, message.from_user.id)
         if user:
@@ -63,7 +63,7 @@ async def cmd_unsubscribe(message: Message, session_factory):
 
 @router.message(Command("status"))
 async def cmd_status(message: Message, session_factory):
-    lang = await _ensure_user(message, data)
+    lang = await _ensure_user(message, session_factory)
     lines = [t("status_title", lang)]
     async with session_factory() as session:
         counts = await repo.count_users(session)

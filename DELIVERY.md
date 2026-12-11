@@ -223,3 +223,24 @@ Tests: **48 passed** (was 44).
 Pending after this fix: push v1.0.1, manual Redeploy in Railway, then the
 owner sends /start to the bot as the final live check, and the first real
 Steam scan proves the ITAD key live from Railway's IP.
+
+## v1.0.2 hotfix — bare `data` left in 3 handlers (found 2026-12-11 21:38)
+
+v1.0.1 fixed the `data: dict` signatures but left bare
+`_ensure_user(message, data)` calls in /subscribe, /unsubscribe and
+/status — those crashed live with NameError (undefined `data`) while
+the five commands covered by the first regression test passed. The
+owner's screenshot proved the pattern: first attempt of a command =
+silence, second attempt within the cooldown window = "استنى N ثانية"
+(the middleware records the call before the handler runs, so a
+crashing handler still arms the cooldown).
+Fix: the 3 calls now pass `session_factory`. The regression test now
+drives ALL 18 commands through the real dispatcher and asserts one
+answer each, plus a static check that the bare name `data` appears
+nowhere in handler sources (`.data` attribute access excluded).
+Tests: **48 passed**.
+Note: /start and /free were already fixed in v1.0.1 yet the owner still
+got silence on first attempts — the Railway logs were being checked
+for the cause (suspect: an old deployment still polling alongside the
+new one, or another live-only failure). See the live-log findings
+before the next redeploy.

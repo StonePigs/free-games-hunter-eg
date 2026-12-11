@@ -100,15 +100,22 @@ def _bot(session):
 
 
 @pytest.mark.asyncio
-async def test_start_help_free_settings_admin_answer(dp):
+async def test_every_command_answers(dp):
+    # Every command driven through the real dispatcher must answer.
+    # v1.0.1 fixed the `data: dict` signatures but left bare `data`
+    # references in /subscribe /unsubscribe /status — those raised
+    # NameError live while the five commands tested here passed.
     session = StubSession()
     bot = _bot(session)
-    for i, text in enumerate(("/start", "/help", "/free", "/settings", "/admin")):
+    commands = ("/start", "/help", "/free", "/steam", "/ending", "/hurry",
+                "/history", "/search", "/language", "/region", "/mysavings",
+                "/wishlist", "/deals", "/settings", "/subscribe",
+                "/unsubscribe", "/status", "/admin")
+    for i, text in enumerate(commands):
         await dp.feed_update(bot, Update(update_id=i + 1, message=_msg(text)))
     sends = [c for c in session.calls if c in ("sendMessage", "sendPhoto")]
-    # one answer per command — before the fix every one of these raised
-    # TypeError (missing 'data') and produced no answer at all
-    assert len(sends) >= 5, session.calls
+    # one answer per command — a handler that raises produces no answer
+    assert len(sends) >= len(commands), session.calls
 
 
 @pytest.mark.asyncio
@@ -122,17 +129,20 @@ async def test_check_join_callback_answers(dp):
             or "answerCallbackQuery" in session.calls), session.calls
 
 
-def test_no_handler_takes_data_param():
-    # static backstop: no handler may declare a `data` parameter, because
-    # aiogram 3 injects workflow data by name only (settings,
-    # session_factory, cache, scheduler)
-    import inspect
+def test_no_handler_uses_data_name():
+    # static backstop: the name `data` must not appear anywhere in handler
+    # sources — aiogram 3 injects workflow data by name only (settings,
+    # session_factory, cache, scheduler). v1.0.1 removed the `data: dict`
+    # parameters but left bare `_ensure_user(message, data)` calls in
+    # /subscribe /unsubscribe /status, which crashed live with NameError
+    # while the tested commands passed. `.data` attribute access
+    # (callback.data) is legitimate and excluded.
+    import pathlib
+    import re
 
-    from telegram_free_games_bot.bot import handlers as h
-
-    for module in (h.common, h.offers, h.search, h.deals, h.wishlist,
-                   h.settings, h.callbacks, h.admin):
-        for name, fn in vars(module).items():
-            if inspect.iscoroutinefunction(fn):
-                assert "data" not in inspect.signature(fn).parameters, \
-                    f"{module.__name__}.{name} still takes 'data'"
+    bare_data = re.compile(r"(?<![\w.])data(?![\w])")
+    handlers_dir = pathlib.Path(__file__).parent.parent / \
+        "telegram_free_games_bot" / "bot" / "handlers"
+    for path in sorted(handlers_dir.glob("*.py")):
+        hits = [m for m in bare_data.finditer(path.read_text())]
+        assert not hits, f"{path.name} still uses bare 'data'"
