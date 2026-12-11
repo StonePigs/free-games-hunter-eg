@@ -1,0 +1,40 @@
+# Fly.io deploy for Free Games Hunter Bot (polling bot — no web server).
+#
+# 1) Install flyctl: https://fly.io/docs/flyctl/install/
+# 2) fly auth login
+# 3) fly launch --no-deploy   (or: fly apps create free-games-hunter-eg)
+# 4) fly volumes create bot_data --size 1 --region fra
+#    (SQLite lives in /app/data — without a volume the DB is lost on
+#    every redeploy; a 1 GB volume is ~$0.15/mo, inside the $5 credit)
+# 5) fly secrets set BOT_TOKEN=... ITAD_API_KEY=... ADMIN_IDS=6828614606 \
+#      CHANNEL_ID=-1005944594414 CHANNEL_USERNAME=@FreeGamesHunterEG
+#    (never put secrets in this file or in git)
+# 6) fly deploy
+# 7) fly logs
+#
+# Cost check (Dec 2026): Free plan = $5 of usage/month with a card on
+# file; a shared-cpu-1x 256 MB Machine running 24/7 is ~$2.19/mo, so
+# this bot fits inside the free credit. If usage ever exceeds $5 the
+# org moves to pay-as-you-go automatically — watch `fly dashboard`.
+# No [[services]] / http_service on purpose: a polling bot takes no
+# inbound traffic, and a Machine with no services is not auto-stopped.
+app = "free-games-hunter-eg"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PYTHONUNBUFFERED = "1"
+  DEFAULT_REGION = "EG"
+  DEFAULT_LANGUAGE = "ar"
+  TEASER_ENABLED = "false"
+  DIGEST_TIME = "19:00"
+
+[[mounts]]
+  source = "bot_data"
+  destination = "/app/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

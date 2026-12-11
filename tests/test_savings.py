@@ -1,0 +1,62 @@
+"""Savings + dedup integration tests on a real (temp-file) SQLite DB."""
+import os
+import tempfile
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from telegram_free_games_bot.database.db import Base
+from telegram_free_games_bot.database import repositories as repo
+from telegram_free_games_bot.services.savings import claim_offer, is_claimed, unclaim_offer, user_savings
+
+
+@pytest.fixture
+async def session_factory():
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+    await engine.dispose()
+    os.unlink(path)
+
+
+async def test_claim_adds_to_savings_once(session_factory):
+    async with session_factory() as session:
+        assert await claim_offer(session, 1, 10, 1500.0, "EGP") is True
+        assert await claim_offer(session, 1, 10, 1500.0, "EGP") is False  # duplicate
+        assert await claim_offer(session, 1, 11, 900.0, "EGP") is True
+        total, count = await user_savings(session, 1)
+        assert total == 2400.0 and count == 2
+        assert await is_claimed(session, 1, 10) is True
+        assert await unclaim_offer(session, 1, 10) is True
+        total, count = await user_savings(session, 1)
+        assert total == 900.0 and count == 1
+
+
+async def test_offer_insert_dedup(session_factory):
+    async with session_factory() as session:
+        game = await repo.get_or_create_game(session, "Test Game", "test game")
+        base = {"game_id": game.id, "platform": "epic", "external_id": "x1",
+                "title": "Test Game", "kind": "game", "original_price": 30.0,
+                "current_price": 0.0, "currency": "USD", "discount_pct": 100,
+                "free_to_keep": True, "store_url": "https://example.com",
+                "starts_at": None}
+        first = await repo.insert_offer_if_new(session, base)
+        await session.commit()
+        assert first is not None
+        second = await repo.insert_offer_if_new(session, base)
+        assert second is None
+
+
+async def test_wishlist_limit_default_3_and_admin_unlimited(session_factory):
+    async with session_factory() as session:
+        assert await repo.get_wishlist_limit(session, is_admin=False) == 3
+        assert await repo.get_wishlist_limit(session, is_admin=True) is None
+        await repo.set_config(session, "wishlist_limit", "5")
+        assert await repo.get_wishlist_limit(session, is_admin=False) == 5
+        assert await repo.get_scan_minutes(session, "steam") == 15
+        await repo.set_config(session, "steam_scan_minutes", "5")  # below minimum
+        assert await repo.get_scan_minutes(session, "steam") == 10  # enforced minimum

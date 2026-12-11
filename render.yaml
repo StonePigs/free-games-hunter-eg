@@ -1,0 +1,47 @@
+# Render Blueprint — Free Games Hunter Bot (no card needed).
+#
+# Deploy: push this project to a GitHub repo, then in Render:
+#   New -> Blueprint -> pick the repo. Render reads this file.
+# Or: New -> Web Service -> pick the repo, Runtime: Docker, Plan: Free.
+#
+# Then set the secrets in the Render dashboard (Environment tab):
+#   BOT_TOKEN, ITAD_API_KEY — sync: false below, set them by hand.
+# DATABASE_URL: set it to a free Neon Postgres URL (see DEPLOY.md).
+#   If you leave it unset, the bot uses SQLite on Render's ephemeral
+#   disk — users, wishlist, savings and dedup history are LOST on every
+#   restart/redeploy. Neon Free needs no card.
+#
+# Keep-alive: a free web service spins down after 15 min without
+# inbound traffic. The bot binds $PORT with a /health endpoint (see
+# main.py); point a free UptimeRobot monitor (5-min checks, no card)
+# at https://<your-service>.onrender.com/health and it stays awake.
+# Render's free allowance is 750 instance hours/month — enough for
+# one service running 24/7.
+services:
+  - type: web
+    name: free-games-hunter-eg
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ITAD_API_KEY
+        sync: false
+      - key: ADMIN_IDS
+        value: "6828614606"
+      - key: CHANNEL_ID
+        value: "-1005944594414"
+      - key: CHANNEL_USERNAME
+        value: "@FreeGamesHunterEG"
+      - key: DATABASE_URL
+        sync: false
+      - key: DEFAULT_REGION
+        value: EG
+      - key: DEFAULT_LANGUAGE
+        value: ar
+      - key: TEASER_ENABLED
+        value: "false"
+      - key: DIGEST_TIME
+        value: "19:00"

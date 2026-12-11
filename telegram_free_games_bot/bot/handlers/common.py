@@ -1,0 +1,96 @@
+"""Common commands: /start /help /status /subscribe /unsubscribe + join check."""
+from __future__ import annotations
+
+from aiogram import Router
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, Message
+
+from ...database import repositories as repo
+from ...database.models import User
+from ..i18n import t
+from ..keyboards.common import main_menu_keyboard
+
+router = Router()
+
+
+def _lang(message: Message) -> str:
+    return (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+
+
+async def _ensure_user(message: Message, data: dict):
+    sf = data["session_factory"]
+    async with sf() as session:
+        lang = _lang(message)
+        user = await repo.upsert_user(session, message.from_user.id,
+                                      message.from_user.username,
+                                      message.from_user.first_name, lang)
+        return user.language or lang
+
+
+@router.message(Command("start"))
+async def cmd_start(message: Message, data: dict):
+    lang = await _ensure_user(message, data)
+    await message.answer(t("start", lang), reply_markup=main_menu_keyboard(lang))
+
+
+@router.message(Command("help"))
+async def cmd_help(message: Message, data: dict):
+    lang = await _ensure_user(message, data)
+    await message.answer(t("help", lang))
+
+
+@router.message(Command("subscribe"))
+async def cmd_subscribe(message: Message, data: dict):
+    lang = await _ensure_user(message, data)
+    async with data["session_factory"]() as session:
+        user = await session.get(User, message.from_user.id)
+        if user:
+            user.subscribed = True
+            await session.commit()
+    await message.answer(t("subscribed", lang))
+
+
+@router.message(Command("unsubscribe"))
+async def cmd_unsubscribe(message: Message, data: dict):
+    lang = await _ensure_user(message, data)
+    async with data["session_factory"]() as session:
+        user = await session.get(User, message.from_user.id)
+        if user:
+            user.subscribed = False
+            await session.commit()
+    await message.answer(t("unsubscribed", lang))
+
+
+@router.message(Command("status"))
+async def cmd_status(message: Message, data: dict):
+    lang = await _ensure_user(message, data)
+    lines = [t("status_title", lang)]
+    async with data["session_factory"]() as session:
+        counts = await repo.count_users(session)
+        lines.append(f"👥 Users: {counts['users']} | Active: {counts['active_users']}")
+        lines.append(f"🎮 Offers: {counts['offers']} | Active: {counts['active_offers']}")
+        for platform in ("epic", "steam", "gog"):
+            last = await repo.last_scan(session, platform)
+            if last is None:
+                lines.append(f"• {platform.upper()}: never scanned")
+            else:
+                lines.append(f"• {platform.upper()}: {last.status} — last {last.scanned_at} "
+                             f"(found {last.found}, new {last.new_offers})")
+    await message.answer("\n".join(lines))
+
+
+@router.callback_query(lambda c: c.data == "check_join")
+async def cb_check_join(callback: CallbackQuery, data: dict):
+    settings = data["settings"]
+    bot = callback.bot
+    try:
+        member = await bot.get_chat_member(settings.channel_chat_id, callback.from_user.id)
+        ok = member.status in ("member", "administrator", "creator")
+    except Exception:
+        ok = False
+    lang = (callback.from_user.language_code or "ar")[:2]
+    if ok:
+        await callback.message.edit_text(t("joined_ok", lang))
+    else:
+        await callback.answer(t("not_joined", lang), show_alert=True)
+    await callback.answer()

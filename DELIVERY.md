@@ -1,0 +1,183 @@
+# Delivery — Telegram Free Games Hunter Bot v1.0.0
+
+Delivered: 2026-12-11. Built after the user's "ابدأ". No token was requested,
+no Telegram channel was touched, the bot was never started with a real token.
+
+## Live verification with the owner's token — 2026-12-11 ~16:36 EET (update)
+
+The owner then supplied his admin ID and the bot token (in chat; the token
+value is NOT recorded in this file, in MEMORY.md, or in the ZIP — it lives
+only in the local `.env`, which is gitignored and excluded from the ZIP).
+Verified via Telegram Bot API `getMe`: bot @FreeGamesHunterEG_bot,
+first name "صياد الألعاب المجانية | Free Games Hunter".
+Verified via `getChat` / `getChatMember`: channel @FreeGamesHunterEG
+(CHANNEL_ID -1005944594414), owner @Mostafa_Adel_01 (ID 6828614606) is the
+channel creator, and the bot is an administrator with can_post_messages.
+`.env` was written locally with BOT_TOKEN, ADMIN_IDS=6828614606,
+CHANNEL_ID=-1005944594414, CHANNEL_USERNAME=@FreeGamesHunterEG.
+
+Two real startup bugs were found and fixed in this live check:
+1. `dispatcher.py`: the `settings` handler module was shadowed by the
+   `settings: Settings` parameter, so `include_router(settings.router)`
+   raised `AttributeError` and the bot never started. Fixed by renaming
+   the parameter to `cfg`; regression test added (`tests/test_dispatcher.py`).
+2. Polling failed in this VM with `SSL WRONG_VERSION_NUMBER`: aiohttp does
+   not use env proxies by default and aiogram's proxy path needs
+   `aiohttp-socks`. Fixed: `main.py` now passes the env proxy
+   (HTTPS_PROXY/HTTP_PROXY) to `AiohttpSession`, and `aiohttp-socks` was
+   added to `requirements.txt`. After the fix the bot started and polled
+   cleanly for 25 seconds ("Free Games Hunter started — channel
+   -1005944594414", stopped only by the test timeout, no traceback).
+Tests are now **30 passed** (29 + the new dispatcher regression test).
+`health` now reports the configured channel and a present (redacted) token;
+ITAD_API_KEY is still MISSING, so Steam history stays disabled by design.
+
+## ITAD corrected to the official spec v2.11.0 — 2026-12-11 ~16:45 EET (update)
+
+The owner pointed at docs.isthereanydeal.com. Read against the docs and
+the OpenAPI spec (github.com/IsThereAnyDeal/API, dist/openapi.json). The
+first ITAD client guessed several endpoints wrong, so Steam discovery
+could never match a real row. Fixed in this update:
+- `GET /games/lookup/v1?appid=…` returns `{found, game: {id}}` — the old
+  code read `data["id"]`, which never exists.
+- `POST /games/prices/v3` with a JSON body list of UUIDs (query: country,
+  shops; NO `currency` param). The old code did GET with `?id=a,b&currency=`.
+- `POST /games/historylow/v1` / `POST /games/storelow/v2` / `POST
+  /games/overview/v2` — all POST with a body list (old code: GET).
+- `GET /games/history/v2?id=<uuid>&shops=61` — the old code passed
+  `shop="steam"`; shop ids are numbers (Steam 61, GOG 35, documented),
+  and the default window is only 3 months, so the history check now
+  passes `since=2015-01-01` and reads `deal.regular.amount` as proof
+  the game was ever paid for.
+- `POST /deals/v2` returns `{nextOffset, hasMore, list: [...]}` (old code
+  expected a bare list, so it always got `[]`), with the 100%-off filter
+  sent as `filter: {cut: {min: 100, max: 100}}` and `shops: [61]`.
+  Deal rows are `{title, type, deal: {shop: {id, name},
+  price: {amount}, regular: {amount}, cut, expiry, …}}` — the old
+  parser read `deal["shop"]["id"] == "steam"` and `price["old"/"new"]`.
+- NEW: `GET /giveaways/v1` (bare list, publish/expiry, games with type)
+  is now a second discovery source for Steam + GOG; every giveaway game
+  is verified with ITAD prices + history (+ Steam appdetails for Steam)
+  before it can be inserted.
+- `429` now honours the `Retry-After` header. Epic's ITAD shop id is
+  NOT in the docs, so it is never hardcoded — it is resolved at runtime
+  from `GET /service/shops/map/v1` by name.
+- Also fixed by the new tests: ITAD ISO date strings are parsed to
+  datetimes before DB insert (SQLite rejected raw strings).
+Tests are now **42 passed** (30 + 9 ITAD contract tests + 3 Steam-scan
+integration tests, all with docs-shaped fixtures and mocked HTTP).
+No live ITAD call was made — there is still no ITAD key.
+
+## File tree
+
+```
+telegram-free-games-bot/
+├── PHASE-0-VERIFICATION.md        (kept as-is — binding Phase 0 findings)
+├── README.md                      (Arabic, comprehensive)
+├── DELIVERY.md                    (this file)
+├── requirements.txt               (.env.example, .gitignore, pytest.ini)
+├── Dockerfile / docker-compose.yml
+├── telegram_free_games_bot/
+│   ├── __init__.py  __main__.py  main.py  health.py
+│   ├── config/          settings.py  regions.py
+│   ├── database/        models.py  db.py  repositories.py
+│   ├── services/        http.py  normalizer.py  verifier.py  dedup.py
+│   │                    itad.py  epic.py  steam.py  gog.py
+│   │                    price_compare.py  wishlist_matcher.py  savings.py
+│   │                    notifications.py  scanner.py  alerts.py
+│   ├── scheduler/       jobs.py (live interval rescheduling)
+│   ├── bot/             dispatcher.py
+│   │   ├── handlers/    common.py  offers.py  search.py  deals.py
+│   │   │                wishlist.py  settings.py  admin.py  callbacks.py
+│   │   ├── keyboards/   common.py  admin.py
+│   │   ├── middlewares/ subscription.py  rate_limit.py
+│   │   ├── filters/     admin.py
+│   │   └── i18n/        __init__.py  locales/ar.json  locales/en.json
+│   ├── admin/           __init__.py (re-exports bot/handlers/admin.py)
+│   └── utils/           formatting.py  time_utils.py  cache.py  logging_config.py
+└── tests/  (conftest + 7 test files + fixtures/epic_sample.json — TEST FIXTURE only)
+```
+
+## What was built
+
+- Full modular bot (aiogram 3.x, httpx, SQLAlchemy async SQLite/PostgreSQL-ready,
+  APScheduler, Pydantic v2) — all commands in the spec, forced channel
+  subscription (free: /start /help /language; teaser OFF by default), offer
+  cards with ✅ Claimed, /search with cross-platform comparison, /deals nested
+  keyboards (threshold → genre, All first), wishlist (limit 3 default, admin
+  unlimited/configurable, per-item threshold), /mysavings + anonymous
+  leaderboard, /hurry + 24h/6h/1h expiry alerts (skipped for claimed games),
+  per-platform notifications, dedup, broadcast queue (~20 msg/sec), staggered
+  scans (Epic 10m / Steam 15m / GOG 15m) with live admin-configurable
+  per-platform intervals (minimums Epic 5, Steam 10, GOG 10), admin panel
+  (dashboard, users/ban, wishlist limit, source toggles, intervals, rescan,
+  broadcast with preview, error log), rate limiting + caching, AR/EN i18n,
+  8 regions (EG default), health check CLI, Docker + docker-compose.
+
+## Verification performed in this VM
+
+- `python -m py_compile` on all files: OK.
+- `pytest -q`: **29 passed, 0 failed** (verifier incl. Skull-and-Bones trap,
+  Mystery placeholder, 55% deal; Epic parser on the test fixture; dedup;
+  wishlist thresholds; savings + offer dedup + config limits on real SQLite;
+  subscription gate + rate limit; Epic scan integration with mocked HTTP).
+  No live network in tests.
+- `python -m telegram_free_games_bot.health`: prints config/DB/source status;
+  exits 1 with a clear "BOT_TOKEN is missing" state (expected — no token yet).
+- `python -m telegram_free_games_bot.main` with no token: raises clear
+  `RuntimeError: BOT_TOKEN is missing...` and does not start polling.
+- Grep checks: no hardcoded token; no SteamDB scraper code (the only
+  "steamdb" string in code is a comment in services/steam.py forbidding
+  scraping); no invented game data in production code (only the labelled
+  TEST FIXTURE in tests/).
+
+## ITAD key received — 2026-12-11 ~16:54 EET (update)
+
+The owner supplied the ITAD API key (40 hex chars; value NOT recorded
+in this file, in MEMORY.md, or in the ZIP — it lives only in the local
+`.env`). `health` now reports `itad_key: set`.
+Live verification from this VM is BLOCKED by Cloudflare, not by the
+code or the key: every call to `api.isthereanydeal.com` (and to
+`docs.isthereanydeal.com` via curl) returns `403 Forbidden` with
+`Server: cloudflare` and a `CF-RAY` header — "Your request was blocked."
+The egress proxy's IP is flagged by Cloudflare. Epic (200), Steam Store
+API (200) and GOG giveaway endpoint (404 = no active giveaway, expected)
+all answer fine from this VM, so only ITAD is blocked here. The key's
+validity can only be proven on the hosting server (or the owner's
+machine), on the first real Steam scan there — do NOT conclude the key
+is wrong from this VM's 403.
+Two more real bugs were fixed while testing the key live:
+- httpx choked on this VM's default NO_PROXY (`[::1]` bracketed IPv6
+  -> `InvalidURL: Invalid port: ':1]'`) and on the egress proxy's MITM
+  CA (certifi does not trust it -> `CERTIFICATE_VERIFY_FAILED`).
+  `make_client()` now sanitises NO_PROXY to `localhost,127.0.0.1` and
+  uses the system default SSL context (NOT `verify=False`). After the
+  fix the client reaches ITAD and gets the real Cloudflare 403 instead
+  of a local error, and all 42 tests still pass.
+- The wrong `/dev/app` link was corrected to
+  `https://isthereanydeal.com/apps/my/` (README + DELIVERY).
+
+## Still needs the user (at the very end only, as agreed)
+
+1. ~~`BOT_TOKEN`~~ — DONE, verified live 2026-12-11 (value not stored here).
+2. ~~`ITAD_API_KEY`~~ — DONE, saved to local `.env` 2026-12-11 (value not
+   stored here); live proof pending on the hosting server because
+   Cloudflare blocks this VM's IP — see the section below.
+3. ~~Channel creation / confirmation~~ — DONE: @FreeGamesHunterEG,
+   CHANNEL_ID -1005944594414, bot is admin with post permission.
+4. ~~Admin Telegram user ID(s)~~ — DONE: 6828614606 (@Mostafa_Adel_01).
+5. Hosting decision (VPS / Railway / other) — Docker files are ready.
+   Note: this VM's bot ran only as a 25-second polling test; 24/7 running
+   needs a host.
+6. Three pending answers from the planning chat: teaser "one free game"
+   before forced join vs full lock (currently OFF/full lock), and daily
+   digest time (currently 19:00 Cairo).
+
+## NOT verified live
+
+- No real token, so no polling, no live posting to the channel, no real
+  DM notifications were sent.
+- No live Epic/Steam/GOG/ITAD calls were made by the built code in this VM
+  (Phase 0 checked the Epic feed and the docs in the browser only).
+- Docker image was not built in this VM (Dockerfile/compose provided, not
+  executed); PostgreSQL mode was not run (SQLite verified).
