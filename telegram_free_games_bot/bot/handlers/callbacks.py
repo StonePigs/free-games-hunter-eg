@@ -16,10 +16,10 @@ router = Router()
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("claim:"))
-async def cb_claim(callback: CallbackQuery, data: dict):
+async def cb_claim(callback: CallbackQuery, session_factory):
     lang = (callback.from_user.language_code or "ar")[:2]
     offer_id = int(callback.data.split(":")[-1])
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         offer = await session.get(Offer, offer_id)
         if offer is None:
             await callback.answer("❌")
@@ -51,10 +51,10 @@ async def cb_claim(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("details:"))
-async def cb_details(callback: CallbackQuery, data: dict):
+async def cb_details(callback: CallbackQuery, session_factory):
     lang = (callback.from_user.language_code or "ar")[:2]
     offer_id = int(callback.data.split(":")[-1])
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         offer = await session.get(Offer, offer_id)
     if offer is None:
         await callback.answer("❌")
@@ -72,7 +72,7 @@ async def cb_details(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("menu:"))
-async def cb_menu(callback: CallbackQuery, data: dict):
+async def cb_menu(callback: CallbackQuery):
     action = callback.data.split(":")[-1]
     # Reuse the command handlers by faking a message is complex; instead
     # give a short pointer — the commands themselves are the canonical path.

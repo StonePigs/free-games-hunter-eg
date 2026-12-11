@@ -20,11 +20,30 @@ def normalize_url(url: str) -> str:
     async engine needs the ``+asyncpg`` dialect, so rewrite it here
     instead of making the deploy step edit the string by hand.
     ``postgres://`` (old Heroku style) is accepted too.
+
+    asyncpg does NOT accept libpq-only query params: ``sslmode`` and
+    ``channel_binding`` are passed straight to ``connect()`` and crash
+    the app (seen live on Railway: ``TypeError: connect() got an
+    unexpected keyword argument 'sslmode'``). Translate
+    ``sslmode=require|verify-ca|verify-full`` to asyncpg's ``ssl=require``
+    (TLS stays mandatory) and drop ``channel_binding``.
     """
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://"):]
     if url.startswith("postgresql://"):
         url = "postgresql+asyncpg://" + url[len("postgresql://"):]
+    parts = urlsplit(url)
+    if parts.scheme == "postgresql+asyncpg":
+        qs = dict(parse_qsl(parts.query, keep_blank_values=True))
+        if "sslmode" in qs:
+            mode = qs.pop("sslmode")
+            if mode in ("require", "verify-ca", "verify-full"):
+                qs.setdefault("ssl", "require")
+        qs.pop("channel_binding", None)
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path,
+                          urlencode(qs), parts.fragment))
     return url
 
 

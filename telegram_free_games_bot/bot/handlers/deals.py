@@ -23,7 +23,7 @@ THRESHOLDS = (50, 75, 90, 95, 100)
 
 
 @router.message(Command("deals"))
-async def cmd_deals(message: Message, data: dict):
+async def cmd_deals(message: Message):
     lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
     kb = InlineKeyboardBuilder()
     for pct in THRESHOLDS:
@@ -34,12 +34,11 @@ async def cmd_deals(message: Message, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("deals:discount:"))
-async def cb_discount(callback: CallbackQuery, data: dict):
+async def cb_discount(callback: CallbackQuery):
     lang = (callback.from_user.language_code or "ar")[:2]
     pct = callback.data.split(":")[-1]
     if pct == "custom":
         await callback.message.edit_text("✏️ " + ("اكتب النسبة، مثال: 80" if lang == "ar" else "Send the %, e.g. 80"))
-        data["pending_custom_discount"] = callback.from_user.id
         await callback.answer()
         return
     kb = InlineKeyboardBuilder()
@@ -52,12 +51,11 @@ async def cb_discount(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("deals:genre:"))
-async def cb_genre(callback: CallbackQuery, data: dict):
+async def cb_genre(callback: CallbackQuery, settings, session_factory):
     lang = (callback.from_user.language_code or "ar")[:2]
     _, _, genre, pct_s = callback.data.split(":")
     pct = int(pct_s)
     lines = []
-    settings = data["settings"]
     itad = ITADClient(settings.ITAD_API_KEY)
     if itad.enabled:
         # POST /deals/v2 returns {list: [{title, type, deal: {shop, price,
@@ -73,7 +71,7 @@ async def cb_genre(callback: CallbackQuery, data: dict):
             lines.append(f"• {deal.get('title')} — {cut}% OFF, "
                          f"{price.get('amount')} {price.get('currency') or ''} "
                          f"(was {regular.get('amount')})")
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         rows = list((await session.execute(
             select(Offer).where(Offer.status == "active", Offer.discount_pct >= pct).limit(20)
         )).scalars().all())

@@ -20,7 +20,7 @@ router = Router()
 
 
 @router.message(Command("search"))
-async def cmd_search(message: Message, data: dict):
+async def cmd_search(message: Message, cache, session_factory, settings):
     lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
     query = message.text.partition(" ")[2].strip() if message.text else ""
     if not query:
@@ -28,11 +28,11 @@ async def cmd_search(message: Message, data: dict):
         await message.answer(t("search_prompt", lang))
         return
     cache_key = f"search:{lang}:{normalize_title(query)}"
-    cached = data["cache"].get(cache_key)
+    cached = cache.get(cache_key)
     if cached:
         await message.answer(cached)
         return
-    settings = data["settings"]
+    settings = settings
     itad = ITADClient(settings.ITAD_API_KEY)
     rows: list[dict] = []
     title = query
@@ -55,7 +55,7 @@ async def cmd_search(message: Message, data: dict):
                                  "store_url": deal.get("url") or ""})
     if not rows:
         # Fallback: what do we already know locally?
-        async with data["session_factory"]() as session:
+        async with session_factory() as session:
             db_rows = list((await session.execute(
                 select(Offer).where(Offer.title.ilike(f"%{query}%")).limit(10)
             )).scalars().all())
@@ -68,5 +68,5 @@ async def cmd_search(message: Message, data: dict):
         await message.answer("❌ " + ("مفيش نتيجة للاسم ده." if lang == "ar" else "No result for that name."))
         return
     text = comparison_text(build_comparison(title, rows), lang)
-    data["cache"].set(cache_key, text, ttl=900)
+    cache.set(cache_key, text, ttl=900)
     await message.answer(text)

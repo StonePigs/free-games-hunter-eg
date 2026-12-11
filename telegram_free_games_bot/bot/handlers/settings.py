@@ -18,7 +18,7 @@ router = Router()
 
 
 @router.message(Command("language"))
-async def cmd_language(message: Message, data: dict):
+async def cmd_language(message: Message):
     kb = InlineKeyboardBuilder()
     kb.button(text="🇪🇬 العربية", callback_data="lang:ar")
     kb.button(text="🇬🇧 English", callback_data="lang:en")
@@ -28,9 +28,9 @@ async def cmd_language(message: Message, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("lang:"))
-async def cb_language(callback: CallbackQuery, data: dict):
+async def cb_language(callback: CallbackQuery, session_factory):
     lang = callback.data.split(":")[-1]
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         user = await session.get(User, callback.from_user.id)
         if user:
             user.language = lang
@@ -43,7 +43,7 @@ async def cb_language(callback: CallbackQuery, data: dict):
 
 
 @router.message(Command("region"))
-async def cmd_region(message: Message, data: dict):
+async def cmd_region(message: Message):
     kb = InlineKeyboardBuilder()
     for code, info in REGIONS.items():
         kb.button(text=f"{info.name_ar} ({code})", callback_data=f"region:{code}")
@@ -52,9 +52,9 @@ async def cmd_region(message: Message, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("region:"))
-async def cb_region(callback: CallbackQuery, data: dict):
+async def cb_region(callback: CallbackQuery, session_factory):
     code = callback.data.split(":")[-1]
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         user = await session.get(User, callback.from_user.id)
         if user:
             user.region = code
@@ -68,9 +68,9 @@ async def cb_region(callback: CallbackQuery, data: dict):
 
 
 @router.message(Command("settings"))
-async def cmd_settings(message: Message, data: dict):
+async def cmd_settings(message: Message, session_factory):
     lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         pref = await session.get(UserPref, message.from_user.id)
     kb = InlineKeyboardBuilder()
     kb.button(text="🌐 Language", callback_data="menu:language")
@@ -87,22 +87,22 @@ async def cmd_settings(message: Message, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("pref:"))
-async def cb_pref(callback: CallbackQuery, data: dict):
+async def cb_pref(callback: CallbackQuery, session_factory):
     platform = callback.data.split(":")[-1]
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         pref = await session.get(UserPref, callback.from_user.id)
         if pref:
             current = getattr(pref, f"notify_{platform}")
             setattr(pref, f"notify_{platform}", not current)
             await session.commit()
     await callback.answer("✅")
-    await cmd_settings(callback.message, data)
+    await cmd_settings(callback.message, session_factory)
 
 
 @router.message(Command("mysavings"))
-async def cmd_savings(message: Message, data: dict):
+async def cmd_savings(message: Message, session_factory):
     lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         total, count = await user_savings(session, message.from_user.id)
         board = await repo.leaderboard(session)
     text = t("savings", lang, count=count, total=f"{total:,.0f}", currency="EGP")

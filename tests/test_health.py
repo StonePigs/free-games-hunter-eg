@@ -35,9 +35,24 @@ async def test_health_endpoint():
 def test_normalize_postgres_url():
     from telegram_free_games_bot.database.db import normalize_url
 
+    # sslmode is a libpq param asyncpg rejects: it becomes ssl=require
     assert normalize_url(
         "postgresql://u:p@ep-x-pooler.aws.neon.tech/db?sslmode=require"
-    ) == "postgresql+asyncpg://u:p@ep-x-pooler.aws.neon.tech/db?sslmode=require"
+    ) == "postgresql+asyncpg://u:p@ep-x-pooler.aws.neon.tech/db?ssl=require"
     assert normalize_url("postgres://u:p@h/db") == "postgresql+asyncpg://u:p@h/db"
     assert normalize_url("postgresql+asyncpg://u:p@h/db") == "postgresql+asyncpg://u:p@h/db"
     assert normalize_url("sqlite+aiosqlite:///data/bot.db") == "sqlite+aiosqlite:///data/bot.db"
+
+
+def test_normalize_postgres_url_libpq_params():
+    from telegram_free_games_bot.database.db import normalize_url
+
+    # canonical Neon pooled string: sslmode + channel_binding are libpq
+    # params asyncpg rejects — translate to asyncpg's ssl=require
+    assert normalize_url(
+        "postgresql://u:p@ep-x-pooler.aws.neon.tech/db?sslmode=require&channel_binding=require"
+    ) == "postgresql+asyncpg://u:p@ep-x-pooler.aws.neon.tech/db?ssl=require"
+    # sslmode=disable -> no ssl param at all
+    assert normalize_url("postgresql://u:p@h/db?sslmode=disable") == "postgresql+asyncpg://u:p@h/db"
+    # already-correct asyncpg form passes through untouched
+    assert normalize_url("postgresql+asyncpg://u:p@h/db?ssl=require") == "postgresql+asyncpg://u:p@h/db?ssl=require"

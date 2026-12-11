@@ -17,8 +17,8 @@ def _lang(message: Message) -> str:
     return (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
 
 
-async def _ensure_user(message: Message, data: dict):
-    sf = data["session_factory"]
+async def _ensure_user(message: Message, session_factory):
+    sf = session_factory
     async with sf() as session:
         lang = _lang(message)
         user = await repo.upsert_user(session, message.from_user.id,
@@ -28,21 +28,21 @@ async def _ensure_user(message: Message, data: dict):
 
 
 @router.message(Command("start"))
-async def cmd_start(message: Message, data: dict):
-    lang = await _ensure_user(message, data)
+async def cmd_start(message: Message, session_factory):
+    lang = await _ensure_user(message, session_factory)
     await message.answer(t("start", lang), reply_markup=main_menu_keyboard(lang))
 
 
 @router.message(Command("help"))
-async def cmd_help(message: Message, data: dict):
-    lang = await _ensure_user(message, data)
+async def cmd_help(message: Message, session_factory):
+    lang = await _ensure_user(message, session_factory)
     await message.answer(t("help", lang))
 
 
 @router.message(Command("subscribe"))
-async def cmd_subscribe(message: Message, data: dict):
+async def cmd_subscribe(message: Message, session_factory):
     lang = await _ensure_user(message, data)
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         user = await session.get(User, message.from_user.id)
         if user:
             user.subscribed = True
@@ -51,9 +51,9 @@ async def cmd_subscribe(message: Message, data: dict):
 
 
 @router.message(Command("unsubscribe"))
-async def cmd_unsubscribe(message: Message, data: dict):
+async def cmd_unsubscribe(message: Message, session_factory):
     lang = await _ensure_user(message, data)
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         user = await session.get(User, message.from_user.id)
         if user:
             user.subscribed = False
@@ -62,10 +62,10 @@ async def cmd_unsubscribe(message: Message, data: dict):
 
 
 @router.message(Command("status"))
-async def cmd_status(message: Message, data: dict):
+async def cmd_status(message: Message, session_factory):
     lang = await _ensure_user(message, data)
     lines = [t("status_title", lang)]
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         counts = await repo.count_users(session)
         lines.append(f"👥 Users: {counts['users']} | Active: {counts['active_users']}")
         lines.append(f"🎮 Offers: {counts['offers']} | Active: {counts['active_offers']}")
@@ -80,8 +80,7 @@ async def cmd_status(message: Message, data: dict):
 
 
 @router.callback_query(lambda c: c.data == "check_join")
-async def cb_check_join(callback: CallbackQuery, data: dict):
-    settings = data["settings"]
+async def cb_check_join(callback: CallbackQuery, settings):
     bot = callback.bot
     try:
         member = await bot.get_chat_member(settings.channel_chat_id, callback.from_user.id)

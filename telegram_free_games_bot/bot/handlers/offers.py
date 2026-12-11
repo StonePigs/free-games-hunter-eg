@@ -42,41 +42,41 @@ def _lang_of(message: Message) -> str:
 
 
 @router.message(Command("free", "today", "new"))
-async def cmd_free(message: Message, data: dict):
+async def cmd_free(message: Message, cache, session_factory):
     lang = _lang_of(message)
     cache_key = f"free:{lang}"
-    cached = data["cache"].get(cache_key)
+    cached = cache.get(cache_key)
     if cached is not None:
         offers = cached
     else:
-        async with data["session_factory"]() as session:
+        async with session_factory() as session:
             offers = await repo.active_offers(session, limit=10)
-        data["cache"].set(cache_key, offers, ttl=600)
+        cache.set(cache_key, offers, ttl=600)
     await _send_offers(message, offers, lang)
 
 
 @router.message(Command("steam", "epic", "gog"))
-async def cmd_platform(message: Message, data: dict):
+async def cmd_platform(message: Message, session_factory):
     lang = _lang_of(message)
     platform = message.text.lstrip("/").split()[0].lower()
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         offers = await repo.active_offers(session, platform=platform, limit=10)
     await _send_offers(message, offers, lang)
 
 
 @router.message(Command("ending"))
-async def cmd_ending(message: Message, data: dict):
+async def cmd_ending(message: Message, session_factory):
     lang = _lang_of(message)
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         offers = await repo.ending_soon(session, hours=72, limit=10)
     await _send_offers(message, offers, lang)
 
 
 @router.message(Command("hurry"))
-async def cmd_hurry(message: Message, data: dict):
+async def cmd_hurry(message: Message, session_factory):
     """Offers ending in <24h, one message, soonest first."""
     lang = _lang_of(message)
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         offers = await repo.ending_soon(session, hours=24, limit=10)
     if not offers:
         await message.answer(t("no_offers", lang))
@@ -87,9 +87,9 @@ async def cmd_hurry(message: Message, data: dict):
 
 
 @router.message(Command("history"))
-async def cmd_history(message: Message, data: dict):
+async def cmd_history(message: Message, session_factory):
     lang = _lang_of(message)
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         from sqlalchemy import select
         rows = list((await session.execute(
             select(Offer).where(Offer.status == "expired").order_by(Offer.ends_at.desc()).limit(10)

@@ -23,13 +23,13 @@ _PENDING: dict[int, str] = {}
 
 
 @router.message(Command("wishlist"))
-async def cmd_wishlist(message: Message, data: dict):
+async def cmd_wishlist(message: Message, session_factory, settings):
     lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
     text = (message.text or "").strip()
     parts = text.split(maxsplit=2)
     sub = parts[1].lower() if len(parts) > 1 else "list"
-    async with data["session_factory"]() as session:
-        is_admin = message.from_user.id in data["settings"].admin_ids
+    async with session_factory() as session:
+        is_admin = message.from_user.id in settings.admin_ids
         if sub == "add" and len(parts) > 2:
             title = parts[2].strip()
             limit = await repo.get_wishlist_limit(session, is_admin)
@@ -71,14 +71,14 @@ async def cmd_wishlist(message: Message, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("wish:threshold:"))
-async def cb_threshold(callback: CallbackQuery, data: dict):
+async def cb_threshold(callback: CallbackQuery, session_factory):
     lang = (callback.from_user.language_code or "ar")[:2]
     title = _PENDING.pop(callback.from_user.id, None)
     if not title:
         await callback.answer()
         return
     pct = int(callback.data.split(":")[-1])
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         session.add(WishlistItem(user_id=callback.from_user.id, title=title,
                                  normalized_title=normalize_title(title), min_discount_pct=pct))
         await session.commit()

@@ -27,8 +27,8 @@ _PENDING_BROADCAST: dict[int, str] = {}
 
 
 @router.message(Command("admin"))
-async def cmd_admin(message: Message, data: dict):
-    if message.from_user.id not in data["settings"].admin_ids:
+async def cmd_admin(message: Message, settings):
+    if message.from_user.id not in settings.admin_ids:
         await message.answer(t("admin_only", "ar"))
         return
     await message.answer(t("admin_title", "ar"), reply_markup=admin_keyboard("ar"))
@@ -49,28 +49,28 @@ async def _dashboard_text(session) -> str:
 
 
 @router.callback_query(lambda c: c.data == "admin:dashboard")
-async def cb_dashboard(callback: CallbackQuery, data: dict):
-    async with data["session_factory"]() as session:
+async def cb_dashboard(callback: CallbackQuery, session_factory):
+    async with session_factory() as session:
         text = await _dashboard_text(session)
     await callback.message.edit_text(text, reply_markup=admin_keyboard("ar"))
     await callback.answer()
 
 
 @router.callback_query(lambda c: c.data == "admin:rescan")
-async def cb_rescan(callback: CallbackQuery, data: dict):
+async def cb_rescan(callback: CallbackQuery, settings, session_factory):
     await callback.answer("🔄 Scanning…")
-    itad = ITADClient(data["settings"].ITAD_API_KEY)
+    itad = ITADClient(settings.ITAD_API_KEY)
     total = 0
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         for fn in (scanner_svc.scan_epic, scanner_svc.scan_steam, scanner_svc.scan_gog):
-            new = await fn(session, itad, data["settings"].DEFAULT_REGION)
+            new = await fn(session, itad, settings.DEFAULT_REGION)
             total += len(new)
     await callback.message.answer(f"✅ Rescan done — {total} new offer(s).")
     await callback.answer()
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("admin:interval:"))
-async def cb_interval_menu(callback: CallbackQuery, data: dict):
+async def cb_interval_menu(callback: CallbackQuery):
     platform = callback.data.split(":")[-1]
     await callback.message.edit_text(f"⏱ Scan interval for {platform.upper()} (min 5/10/10):",
                                      reply_markup=scan_interval_keyboard(platform))
@@ -78,20 +78,20 @@ async def cb_interval_menu(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("admin:set_interval:"))
-async def cb_set_interval(callback: CallbackQuery, data: dict):
+async def cb_set_interval(callback: CallbackQuery, session_factory, scheduler):
     _, _, _, platform, minutes_s = callback.data.split(":")
     minutes = int(minutes_s)
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         await repo.set_config(session, f"{platform}_scan_minutes", str(minutes))
-    sched = data.get("scheduler")
+    sched = scheduler
     if sched is not None:
-        await apply_scan_intervals(sched, data["session_factory"])
+        await apply_scan_intervals(sched, session_factory)
     await callback.message.edit_text(f"✅ {platform.upper()} scan interval → {minutes} min (live, no restart).")
     await callback.answer()
 
 
 @router.callback_query(lambda c: c.data == "admin:wishlist_limit")
-async def cb_wishlist_limit(callback: CallbackQuery, data: dict):
+async def cb_wishlist_limit(callback: CallbackQuery):
     from aiogram.utils.keyboard import InlineKeyboardBuilder
     kb = InlineKeyboardBuilder()
     for limit in (3, 5, 10):
@@ -102,16 +102,16 @@ async def cb_wishlist_limit(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("admin:set_wishlist_limit:"))
-async def cb_set_wishlist_limit(callback: CallbackQuery, data: dict):
+async def cb_set_wishlist_limit(callback: CallbackQuery, session_factory):
     limit = callback.data.split(":")[-1]
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         await repo.set_config(session, "wishlist_limit", limit)
     await callback.message.edit_text(f"✅ Wishlist limit → {limit} games per user.")
     await callback.answer()
 
 
 @router.callback_query(lambda c: c.data == "admin:sources")
-async def cb_sources(callback: CallbackQuery, data: dict):
+async def cb_sources(callback: CallbackQuery):
     from aiogram.utils.keyboard import InlineKeyboardBuilder
     kb = InlineKeyboardBuilder()
     for platform in ("epic", "steam", "gog"):
@@ -122,9 +122,9 @@ async def cb_sources(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("admin:toggle_source:"))
-async def cb_toggle_source(callback: CallbackQuery, data: dict):
+async def cb_toggle_source(callback: CallbackQuery, session_factory):
     platform = callback.data.split(":")[-1]
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         current = await repo.get_config(session, f"source_{platform}")
         new = "false" if current != "false" else "true"
         await repo.set_config(session, f"source_{platform}", new)
@@ -133,8 +133,8 @@ async def cb_toggle_source(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data == "admin:users")
-async def cb_users(callback: CallbackQuery, data: dict):
-    async with data["session_factory"]() as session:
+async def cb_users(callback: CallbackQuery, session_factory):
+    async with session_factory() as session:
         counts = await repo.count_users(session)
         banned = list((await session.execute(select(User).where(User.is_banned.is_(True)).limit(10))).scalars().all())
     text = f"👥 Users: {counts['users']} | Active: {counts['active_users']}\nBanned: {len(banned)}"
@@ -146,8 +146,8 @@ async def cb_users(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data == "admin:errors")
-async def cb_errors(callback: CallbackQuery, data: dict):
-    async with data["session_factory"]() as session:
+async def cb_errors(callback: CallbackQuery, session_factory):
+    async with session_factory() as session:
         rows = list((await session.execute(
             select(ScanLog).where(ScanLog.status == "error").order_by(ScanLog.scanned_at.desc()).limit(20)
         )).scalars().all())
@@ -162,15 +162,15 @@ async def cb_errors(callback: CallbackQuery, data: dict):
 
 
 @router.callback_query(lambda c: c.data == "admin:broadcast")
-async def cb_broadcast(callback: CallbackQuery, data: dict):
+async def cb_broadcast(callback: CallbackQuery):
     _PENDING_BROADCAST[callback.from_user.id] = ""
     await callback.message.edit_text("📢 Send the broadcast message as your next message.")
     await callback.answer()
 
 
 @router.message(lambda m: m.from_user and m.from_user.id in _PENDING_BROADCAST and m.text and not m.text.startswith("/"))
-async def on_broadcast_text(message: Message, data: dict):
-    if message.from_user.id not in data["settings"].admin_ids:
+async def on_broadcast_text(message: Message, settings):
+    if message.from_user.id not in settings.admin_ids:
         return
     if _PENDING_BROADCAST.get(message.from_user.id) != "":
         return
@@ -184,7 +184,7 @@ async def on_broadcast_text(message: Message, data: dict):
 
 
 @router.callback_query(lambda c: c.data in ("admin:broadcast:confirm", "admin:broadcast:cancel"))
-async def cb_broadcast_confirm(callback: CallbackQuery, data: dict):
+async def cb_broadcast_confirm(callback: CallbackQuery, session_factory):
     text = _PENDING_BROADCAST.pop(callback.from_user.id, "")
     if callback.data.endswith("cancel") or not text:
         await callback.message.edit_text("❌ Broadcast cancelled.")
@@ -192,7 +192,7 @@ async def cb_broadcast_confirm(callback: CallbackQuery, data: dict):
         return
     from sqlalchemy import select as _select
     from ...services.notifications import BroadcastQueue
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         ids = [r[0] for r in (await session.execute(
             _select(User.id).where(User.subscribed.is_(True), User.is_banned.is_(False)))).all()]
     queue = BroadcastQueue(callback.bot)
@@ -203,14 +203,14 @@ async def cb_broadcast_confirm(callback: CallbackQuery, data: dict):
 
 # Ban/unban commands (admin-only, text form — simple and auditable)
 @router.message(Command("ban"))
-async def cmd_ban(message: Message, data: dict):
-    if message.from_user.id not in data["settings"].admin_ids:
+async def cmd_ban(message: Message, settings, session_factory):
+    if message.from_user.id not in settings.admin_ids:
         return
     parts = (message.text or "").split()
     if len(parts) < 2 or not parts[1].isdigit():
         await message.answer("Usage: /ban <user_id>")
         return
-    async with data["session_factory"]() as session:
+    async with session_factory() as session:
         user = await session.get(User, int(parts[1]))
         if user:
             user.is_banned = True

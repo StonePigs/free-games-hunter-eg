@@ -181,3 +181,45 @@ Two more real bugs were fixed while testing the key live:
   (Phase 0 checked the Epic feed and the docs in the browser only).
 - Docker image was not built in this VM (Dockerfile/compose provided, not
   executed); PostgreSQL mode was not run (SQLite verified).
+
+---
+
+## LIVE — Railway deployment (2026-12-11 17:43–17:54 EET)
+
+- Railway project `endearing-youth` (df38da73-3bb9-48b2-b817-051665847d99),
+  service `free-games-hunter-eg`, from GitHub `StonePigs/free-games-hunter-eg`
+  (Dockerfile), EU West Amsterdam. Deployment successful, ACTIVE.
+- Public URL: https://free-games-hunter-eg-production.up.railway.app
+  — `GET /health` returns `{"ok": true, "service": "free-games-hunter"}`.
+- All 10 env vars set in Railway (8 non-secret + BOT_TOKEN + ITAD_API_KEY,
+  pasted by the owner himself in the browser; values never in chat/files/repo).
+- Logs show a clean start ("Free Games Hunter started — channel
+  -1005944594414") and real Telegram updates being polled (bot id 9267141911).
+- Trial plan: 30 days or $5.00 credit — the service stops after that unless
+  upgraded (needs a card) or moved. Auto-deploy on push is OFF (Railway
+  GitHub app not installed) — redeploy manually in Railway after a push.
+- `DATABASE_URL` in Railway is the Neon pooled string with the tail changed
+  to `?ssl=require` (asyncpg rejects libpq `sslmode`/`channel_binding`).
+
+## v1.0.1 hotfix — /start answered nothing (found live 2026-12-11 17:52)
+
+Root cause: EVERY handler declared `data: dict`. aiogram 3 injects
+workflow data **by name** (`settings`, `session_factory`, `cache`,
+`scheduler`) and never injects a `data` argument, so every command
+raised `TypeError: cmd_start() missing 1 required positional argument:
+'data'`. The bot kept polling (aiogram catches handler errors) but
+answered nothing. The bug was invisible in tests because no test drove
+a real update through the dispatcher.
+Fix: all 8 handler files rewritten to named injections; the dead
+`data["pending_custom_discount"]` write in deals.py removed (it was
+never read anywhere). `normalize_url()` now also translates
+`sslmode=require|verify-ca|verify-full` → `ssl=require` and drops
+`channel_binding`, so the canonical Neon string works as-is.
+Regression test: `tests/test_dispatcher_handlers.py` drives real
+/start, /help, /free, /settings, /admin updates + a check_join callback
+through the real dispatcher with a stubbed Telegram session and asserts
+the bot answers; plus a static check that no handler takes `data`.
+Tests: **48 passed** (was 44).
+Pending after this fix: push v1.0.1, manual Redeploy in Railway, then the
+owner sends /start to the bot as the final live check, and the first real
+Steam scan proves the ITAD key live from Railway's IP.
