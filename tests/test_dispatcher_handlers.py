@@ -129,6 +129,42 @@ async def test_check_join_callback_answers(dp):
             or "answerCallbackQuery" in session.calls), session.calls
 
 
+@pytest.mark.asyncio
+async def test_menu_buttons_render_real_views(dp):
+    # v1.1.0: menu buttons must render their view, not reply
+    # "Use the command: /free". menu:settings shows the settings view,
+    # menu:free shows the offers view (empty DB -> no-offers message),
+    # menu:main edits the message back to the main menu.
+    session = StubSession()
+    bot = _bot(session)
+    for cb_id, data, update_id in (
+            ("cb-menu-1", "menu:settings", 20),
+            ("cb-menu-2", "menu:free", 21)):
+        cb = CallbackQuery(id=cb_id, from_user=_user(), chat_instance="ci",
+                           data=data, message=_msg("x"))
+        await dp.feed_update(bot, Update(update_id=update_id, callback_query=cb))
+    assert session.calls.count("sendMessage") >= 2, session.calls
+    cb = CallbackQuery(id="cb-menu-3", from_user=_user(), chat_instance="ci",
+                       data="menu:main", message=_msg("x"))
+    await dp.feed_update(bot, Update(update_id=22, callback_query=cb))
+    assert "editMessageText" in session.calls, session.calls
+
+
+@pytest.mark.asyncio
+async def test_menu_search_pending_flow(dp):
+    # 🔍 button asks for a name; the next text message IS the query.
+    session = StubSession()
+    bot = _bot(session)
+    cb = CallbackQuery(id="cb-search-1", from_user=_user(), chat_instance="ci",
+                       data="menu:search", message=_msg("x"))
+    await dp.feed_update(bot, Update(update_id=30, callback_query=cb))
+    sends_before = session.calls.count("sendMessage")
+    await dp.feed_update(bot, Update(update_id=31, message=_msg("elden ring")))
+    # the plain text was consumed as a search (ITAD disabled in this
+    # fixture, so it answers "no results") — not ignored
+    assert session.calls.count("sendMessage") > sends_before, session.calls
+
+
 def test_no_handler_uses_data_name():
     # static backstop: the name `data` must not appear anywhere in handler
     # sources — aiogram 3 injects workflow data by name only (settings,

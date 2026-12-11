@@ -17,11 +17,18 @@ from ..i18n import t
 router = Router()
 
 
+def _back_row(kb: InlineKeyboardBuilder, lang: str) -> None:
+    kb.button(text="⬅️ " + ("القائمة الرئيسية" if lang == "ar" else "Main menu"),
+              callback_data="menu:main")
+
+
 @router.message(Command("language"))
 async def cmd_language(message: Message):
+    lang = (message.from_user.language_code or "ar")[:2]
     kb = InlineKeyboardBuilder()
     kb.button(text="🇪🇬 العربية", callback_data="lang:ar")
     kb.button(text="🇬🇧 English", callback_data="lang:en")
+    _back_row(kb, lang)
     kb.adjust(2)
     await message.answer("🌐 " + ("اختار اللغة:" if (message.from_user.language_code or 'ar').startswith('ar') else "Choose language:"),
                          reply_markup=kb.as_markup())
@@ -44,9 +51,11 @@ async def cb_language(callback: CallbackQuery, session_factory):
 
 @router.message(Command("region"))
 async def cmd_region(message: Message):
+    lang = (message.from_user.language_code or "ar")[:2]
     kb = InlineKeyboardBuilder()
     for code, info in REGIONS.items():
         kb.button(text=f"{info.name_ar} ({code})", callback_data=f"region:{code}")
+    _back_row(kb, lang)
     kb.adjust(2)
     await message.answer("🌍 " + ("اختار المنطقة:" if True else "Choose region:"), reply_markup=kb.as_markup())
 
@@ -67,36 +76,55 @@ async def cb_region(callback: CallbackQuery, session_factory):
     await callback.answer()
 
 
+def _settings_text(pref, lang: str) -> str:
+    text = "⚙️ <b>Settings</b>\n"
+    if pref:
+        text += f"Steam: {'✅' if pref.notify_steam else '❌'} | Epic: {'✅' if pref.notify_epic else '❌'} | GOG: {'✅' if pref.notify_gog else '❌'}\n"
+        text += f"Min discount: {pref.min_discount_pct}% | Region: {pref.region} | Lang: {pref.language}"
+    return text
+
+
+def _settings_keyboard(pref, lang: str):
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🌐 Language", callback_data="menu:language")
+    kb.button(text="🌍 Region", callback_data="menu:region")
+    for platform in ("steam", "epic", "gog"):
+        on = bool(pref and getattr(pref, f"notify_{platform}", True))
+        kb.button(text=f"{'✅' if on else '❌'} {platform.capitalize()}",
+                  callback_data=f"pref:{platform}")
+    _back_row(kb, lang)
+    kb.adjust(2)
+    return kb.as_markup()
+
+
 @router.message(Command("settings"))
 async def cmd_settings(message: Message, session_factory):
     lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
     async with session_factory() as session:
         pref = await session.get(UserPref, message.from_user.id)
-    kb = InlineKeyboardBuilder()
-    kb.button(text="🌐 Language", callback_data="menu:language")
-    kb.button(text="🌍 Region", callback_data="menu:region")
-    kb.button(text="🔔 Steam", callback_data="pref:steam")
-    kb.button(text="🔔 Epic", callback_data="pref:epic")
-    kb.button(text="🔔 GOG", callback_data="pref:gog")
-    kb.adjust(2)
-    text = "⚙️ <b>Settings</b>\n"
-    if pref:
-        text += f"Steam: {'✅' if pref.notify_steam else '❌'} | Epic: {'✅' if pref.notify_epic else '❌'} | GOG: {'✅' if pref.notify_gog else '❌'}\n"
-        text += f"Min discount: {pref.min_discount_pct}% | Region: {pref.region} | Lang: {pref.language}"
-    await message.answer(text, reply_markup=kb.as_markup())
+    await message.answer(_settings_text(pref, lang),
+                         reply_markup=_settings_keyboard(pref, lang))
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("pref:"))
 async def cb_pref(callback: CallbackQuery, session_factory):
     platform = callback.data.split(":")[-1]
+    lang = (callback.from_user.language_code or "ar")[:2]
     async with session_factory() as session:
         pref = await session.get(UserPref, callback.from_user.id)
         if pref:
             current = getattr(pref, f"notify_{platform}")
             setattr(pref, f"notify_{platform}", not current)
             await session.commit()
+        # re-read for the fresh toggle state, then edit in place
+        pref = await session.get(UserPref, callback.from_user.id)
     await callback.answer("✅")
-    await cmd_settings(callback.message, session_factory)
+    try:
+        await callback.message.edit_text(_settings_text(pref, lang),
+                                         reply_markup=_settings_keyboard(pref, lang))
+    except Exception:
+        await callback.message.answer(_settings_text(pref, lang),
+                                      reply_markup=_settings_keyboard(pref, lang))
 
 
 @router.message(Command("mysavings"))

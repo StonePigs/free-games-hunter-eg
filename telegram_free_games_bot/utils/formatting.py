@@ -12,10 +12,11 @@ def escape_html(text: str | None) -> str:
 
 
 def format_price(amount: float | None, currency: str = "EGP") -> str:
-    if amount is None:
+    # Only used for the ORIGINAL price line: 0 means "unknown" (Epic
+    # vault items carry no price in the feed), never "free" — the
+    # current price is rendered as FREE separately.
+    if amount is None or float(amount) == 0:
         return "—"
-    if float(amount) == 0:
-        return "FREE"
     return f"{amount:,.2f} {currency}".rstrip("0").rstrip(".")
 
 

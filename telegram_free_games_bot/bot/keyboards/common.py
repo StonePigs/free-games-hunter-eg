@@ -35,3 +35,11 @@ def main_menu_keyboard(lang: str = "ar") -> InlineKeyboardMarkup:
          InlineKeyboardButton(text="💰 " + ("وفّرت كام؟" if ar else "My savings"), callback_data="menu:savings")],
         [InlineKeyboardButton(text="⚙️ " + ("الإعدادات" if ar else "Settings"), callback_data="menu:settings")],
     ])
+
+
+def back_keyboard(lang: str = "ar") -> InlineKeyboardMarkup:
+    """Single ⬅️ button returning to the main menu (every submenu has one)."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ " + ("القائمة الرئيسية" if lang == "ar" else "Main menu"),
+                              callback_data="menu:main")],
+    ])

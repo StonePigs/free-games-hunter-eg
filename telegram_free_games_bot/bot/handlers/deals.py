@@ -20,6 +20,23 @@ from ..i18n import t
 
 router = Router()
 THRESHOLDS = (50, 75, 90, 95, 100)
+# user ids waiting to type a custom % after tapping ✏️ نسبة مخصصة
+PENDING_CUSTOM_DISCOUNT: set[int] = set()
+
+
+def _back_row(kb: InlineKeyboardBuilder, lang: str) -> None:
+    kb.button(text="⬅️ " + ("القائمة الرئيسية" if lang == "ar" else "Main menu"),
+              callback_data="menu:main")
+
+
+def _genre_keyboard(pct: int, lang: str):
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🌍 " + ("الكل" if lang == "ar" else "All"), callback_data=f"deals:genre:ALL:{pct}")
+    for genre in GENRES:
+        kb.button(text=genre, callback_data=f"deals:genre:{genre}:{pct}")
+    _back_row(kb, lang)
+    kb.adjust(2)
+    return kb.as_markup()
 
 
 @router.message(Command("deals"))
@@ -29,6 +46,7 @@ async def cmd_deals(message: Message):
     for pct in THRESHOLDS:
         kb.button(text=f"{pct}%+", callback_data=f"deals:discount:{pct}")
     kb.button(text="✏️ " + ("نسبة مخصصة" if lang == "ar" else "Custom %"), callback_data="deals:discount:custom")
+    _back_row(kb, lang)
     kb.adjust(3)
     await message.answer(t("deals_pick_discount", lang), reply_markup=kb.as_markup())
 
@@ -38,16 +56,30 @@ async def cb_discount(callback: CallbackQuery):
     lang = (callback.from_user.language_code or "ar")[:2]
     pct = callback.data.split(":")[-1]
     if pct == "custom":
+        PENDING_CUSTOM_DISCOUNT.add(callback.from_user.id)
         await callback.message.edit_text("✏️ " + ("اكتب النسبة، مثال: 80" if lang == "ar" else "Send the %, e.g. 80"))
         await callback.answer()
         return
-    kb = InlineKeyboardBuilder()
-    kb.button(text="🌍 " + ("الكل" if lang == "ar" else "All"), callback_data=f"deals:genre:ALL:{pct}")
-    for genre in GENRES:
-        kb.button(text=genre, callback_data=f"deals:genre:{genre}:{pct}")
-    kb.adjust(2)
-    await callback.message.edit_text(t("deals_pick_genre", lang), reply_markup=kb.as_markup())
+    await callback.message.edit_text(t("deals_pick_genre", lang),
+                                     reply_markup=_genre_keyboard(int(pct), lang))
     await callback.answer()
+
+
+@router.message(lambda m: m.from_user and m.from_user.id in PENDING_CUSTOM_DISCOUNT
+               and m.text and not m.text.startswith("/"))
+async def on_custom_discount(message: Message):
+    """The ✏️ button asked for a %; this message IS the %."""
+    PENDING_CUSTOM_DISCOUNT.discard(message.from_user.id)
+    lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+    try:
+        pct = int((message.text or "").strip().rstrip("%"))
+    except ValueError:
+        pct = None
+    if pct is None or not 1 <= pct <= 100:
+        await message.answer(t("custom_pct_bad", lang))
+        return
+    await message.answer(t("deals_pick_genre", lang),
+                         reply_markup=_genre_keyboard(pct, lang))
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("deals:genre:"))
@@ -79,9 +111,12 @@ async def cb_genre(callback: CallbackQuery, settings, session_factory):
         if genre != "ALL" and genre.lower() not in (offer.genres or "").lower():
             continue
         lines.append(f"• {offer.title} ({offer.platform.upper()}) — FREE 100% OFF")
+    from ..keyboards.common import back_keyboard
     if not lines:
-        await callback.message.edit_text("😔 " + ("مفيش عروض بالشروط دي دلوقتي." if lang == "ar" else "No deals match right now."))
+        await callback.message.edit_text("😔 " + ("مفيش عروض بالشروط دي دلوقتي." if lang == "ar" else "No deals match right now."),
+                                         reply_markup=back_keyboard(lang))
     else:
         header = f"💸 <b>{pct}%+ {genre}</b>\n\n"
-        await callback.message.edit_text(header + "\n".join(lines[:20]))
+        await callback.message.edit_text(header + "\n".join(lines[:20]),
+                                         reply_markup=back_keyboard(lang))
     await callback.answer()

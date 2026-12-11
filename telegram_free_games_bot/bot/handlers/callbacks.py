@@ -1,4 +1,8 @@
-"""Shared callbacks: claim toggle, offer details, main-menu shortcuts."""
+"""Shared callbacks: claim toggle, offer details, main-menu navigation.
+
+The main menu (menu:*) renders the real views — it is the bot's UI,
+not a pointer to commands. Every submenu returns to it via menu:main.
+"""
 from __future__ import annotations
 
 from aiogram import Router
@@ -10,7 +14,12 @@ from ...database.models import Offer
 from ...services.savings import claim_offer, is_claimed, unclaim_offer
 from ...utils.formatting import offer_card_text
 from ..i18n import t
-from ..keyboards.common import offer_keyboard
+from ..keyboards.common import main_menu_keyboard, offer_keyboard
+from .deals import cmd_deals
+from .offers import cmd_free, cmd_hurry
+from .search import PENDING_SEARCH
+from .settings import cmd_language, cmd_region, cmd_savings, cmd_settings
+from .wishlist import cmd_wishlist
 
 router = Router()
 
@@ -72,14 +81,40 @@ async def cb_details(callback: CallbackQuery, session_factory):
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("menu:"))
-async def cb_menu(callback: CallbackQuery):
+async def cb_menu(callback: CallbackQuery, cache, session_factory, settings):
+    """Main-menu navigation: every button renders its real view.
+
+    Views are rendered by the same functions the commands use, addressed
+    to the menu message — so buttons and commands can never drift apart.
+    """
     action = callback.data.split(":")[-1]
-    # Reuse the command handlers by faking a message is complex; instead
-    # give a short pointer — the commands themselves are the canonical path.
-    await callback.answer()
     lang = (callback.from_user.language_code or "ar")[:2]
-    mapping = {"free": "/free", "hurry": "/hurry", "search": "/search",
-               "deals": "/deals", "wishlist": "/wishlist", "savings": "/mysavings",
-               "settings": "/settings", "language": "/language", "region": "/region"}
-    cmd = mapping.get(action, "/help")
-    await callback.message.answer(("استخدم الأمر: " if lang == "ar" else "Use the command: ") + cmd)
+    msg = callback.message
+    if msg is None:
+        await callback.answer()
+        return
+    if action == "main":
+        try:
+            await msg.edit_text(t("start", lang), reply_markup=main_menu_keyboard(lang))
+        except Exception:
+            await msg.answer(t("start", lang), reply_markup=main_menu_keyboard(lang))
+    elif action == "free":
+        await cmd_free(msg, cache, session_factory)
+    elif action == "hurry":
+        await cmd_hurry(msg, session_factory)
+    elif action == "search":
+        PENDING_SEARCH.add(callback.from_user.id)
+        await msg.answer(t("search_ask", lang))
+    elif action == "deals":
+        await cmd_deals(msg)
+    elif action == "wishlist":
+        await cmd_wishlist(msg, session_factory, settings)
+    elif action == "savings":
+        await cmd_savings(msg, session_factory)
+    elif action == "settings":
+        await cmd_settings(msg, session_factory)
+    elif action == "language":
+        await cmd_language(msg)
+    elif action == "region":
+        await cmd_region(msg)
+    await callback.answer()

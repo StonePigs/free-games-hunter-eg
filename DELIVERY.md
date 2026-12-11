@@ -269,3 +269,70 @@ Tests: **50 passed**.
 Note: with the factory fixed, the first scheduled scan (Epic 10m /
 Steam+GOG 15m) is also the first live proof of the ITAD key from
 Railway's IP.
+
+## v1.1.0 — button menu UI + the Skull and Bones miss (built 2026-12-11 ~22:05)
+
+User feedback after the bot started replying (21:54 EET): (1) everything
+is commands — he wants a button menu like the big bots, with forward/back
+navigation; (2) /free and /hurry say "No free offers right now" even
+though free games exist — he sent a screenshot of Skull and Bones Deluxe
+Edition on Epic: -100% / $29.99 Free, ends 12/17/2026.
+
+### Why Skull and Bones was missed (he was right, the bot was wrong)
+- The Epic feed returns the weekly free game with originalPrice == 0 AND
+  discountPrice == 0. The store page shows -100% / $29.99 Free until
+  2026-12-17. Phase 0 concluded "original 0 = trap, must reject" — that
+  was a misreading: for vault items the feed simply carries no price.
+  The catalog API returns 401 and the store page 403 from this VM, so
+  the price cannot come from Epic directly.
+- Fix in `services/scanner.py` (`_verify_epic_zero_price`): a 0/0 feed
+  item with an active promo is verified against ITAD (search by title,
+  Epic shop id resolved at runtime from the shop map, prices + history-low
+  proof it was paid). Fallback: the item is in Epic's own free-games vault
+  with an ACTIVE promo window — that membership IS the offer; it is
+  inserted with original_price 0.0 (shown as "—", never invented).
+  `services/epic.py` now tags candidates with `is_vault` /
+  `has_active_promo`; `format_price(0)` now renders "—" (it is only used
+  for the original-price line). Tests in `tests/test_epic_vault.py`
+  (fixture = the real Skull and Bones feed element): ITAD path inserts
+  with original 29.99 EGP; no-ITAD path inserts via the vault rule;
+  non-vault 0/0 items and "Mystery Game" placeholders are still rejected.
+- Second log finding (Railway logs read 22:02 EET): the Epic scan DID run
+  (~21:53) and the GOG scan DID run (~21:58) — they only LOOKED dead in
+  the logs because `_run_scan` logged "Scan X: N new" only when N > 0.
+  Both found 0 under the old verifier. `scheduler/jobs.py` now logs every
+  scan result, so a silent scan can never be mistaken for a dead one.
+- Steam scan 21:58:41 found **2 new offers** (via ITAD giveaways) and
+  they are already in the DB — /free shows them now. Its appdetails batch
+  call 400'd for appids 844890,1300710,3896600,4355450 while each appid
+  alone returns 200 success=true; `fetch_steam_appdetails` now retries
+  per-appid anything the batch misses (`tests/test_steam_appdetails_fallback.py`).
+- One more live bug from the same logs: at 21:48:49 one of his /start
+  updates died with asyncpg "connection is closed" (Neon suspends compute
+  after ~5 min idle, the pool held a dead connection). Fixed with
+  `pool_pre_ping=True` in `database/db.py`.
+- No ITAD error and no 403 appeared in the Railway logs: the ITAD key
+  works from Railway's IP (Steam deals + giveaways + prices + history all
+  went through). The key is proven live.
+
+### Button menu UI (the main request)
+- The menu buttons now render the real views instead of replying
+  "Use the command: /free": `bot/handlers/callbacks.py` `cb_menu`
+  dispatches menu:free/hurry/search/deals/wishlist/savings/settings/
+  language/region to the same functions the commands use, addressed to
+  the menu message — buttons and commands can never drift apart.
+- Every submenu has a ⬅️ "القائمة الرئيسية" button (menu:main) that edits
+  the message back to the main menu; the settings toggles now edit in
+  place instead of spamming new messages.
+- 🔍 search button: asks for the name, the next text message IS the query
+  (`PENDING_SEARCH` in `search.py`, guarded against the wishlist-add
+  pending state). ✏️ custom-% in /deals now actually works: the next
+  message IS the % (`PENDING_CUSTOM_DISCOUNT` in `deals.py`), then the
+  genre keyboard appears. /start text now points at the buttons first.
+- Tests: menu callbacks through the real dispatcher
+  (`test_menu_buttons_render_real_views`, `test_menu_search_pending_flow`).
+  Tests: **58 passed**.
+
+After this deploy: the next Epic scan (within ~10 min of boot) inserts
+Skull and Bones Deluxe Edition; /free then shows it plus the 2 Steam
+offers. If he wants it immediately, /admin → manual rescan.

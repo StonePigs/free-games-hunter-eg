@@ -26,8 +26,13 @@ _PENDING: dict[int, str] = {}
 async def cmd_wishlist(message: Message, session_factory, settings):
     lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
     text = (message.text or "").strip()
-    parts = text.split(maxsplit=2)
-    sub = parts[1].lower() if len(parts) > 1 else "list"
+    # menu buttons address this handler with the menu message — its text
+    # is not a command, so always show the list in that case
+    if not text.startswith("/"):
+        sub, parts = "list", []
+    else:
+        parts = text.split(maxsplit=2)
+        sub = parts[1].lower() if len(parts) > 1 else "list"
     async with session_factory() as session:
         is_admin = message.from_user.id in settings.admin_ids
         if sub == "add" and len(parts) > 2:
@@ -43,6 +48,8 @@ async def cmd_wishlist(message: Message, session_factory, settings):
             kb = InlineKeyboardBuilder()
             for pct in (100, 90, 75, 50):
                 kb.button(text=f"{pct}%", callback_data=f"wish:threshold:{pct}")
+            kb.button(text="⬅️ " + ("القائمة الرئيسية" if lang == "ar" else "Main menu"),
+                      callback_data="menu:main")
             kb.adjust(4)
             await message.answer("🔔 " + ("نبهك عند خصم كام؟" if lang == "ar" else "Alert at which discount?"),
                                  reply_markup=kb.as_markup())

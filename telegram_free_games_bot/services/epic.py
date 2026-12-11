@@ -3,8 +3,13 @@
 Endpoint (Phase 0, verified live 2026-12-10): freeGamesPromotions, no key.
 Traps baked into the parser:
   * prices come back in USD even with country=EG — EGP comes from ITAD.
-  * current price 0 alone is NOT proof (Skull and Bones Deluxe Edition had
-    original 0). The verifier must see original > 0 + real 100% discount.
+  * vault items (the weekly free game, e.g. Skull and Bones Deluxe
+    Edition, Dec 2026) come back with originalPrice == 0 AND
+    discountPrice == 0 in the feed — the feed simply does not carry
+    their price. That does NOT mean "always free" or "not an offer":
+    the store page shows -100% / $29.99 Free until 2026-12-17. So a
+    0/0 item with an ACTIVE promotion is a candidate that must be
+    verified against ITAD (real Epic price), never silently dropped.
   * placeholder titles ("Mystery Game …") are excluded here, not later.
 """
 from __future__ import annotations
@@ -101,6 +106,10 @@ def parse_epic_free_games(data: dict, *, country: str = "EG") -> list[dict]:
             "verified": result.ok,
             "verify_reason": result.reason,
             "is_deal": result.is_deal,
+            # vault membership + an active promo window: the scanner
+            # verifies these against ITAD (feed price is 0/0 for them)
+            "is_vault": "freegames" in categories,
+            "has_active_promo": bool(current_offers),
             "description": (el.get("description") or "")[:500],
             "genres": genres,
             "image_url": _cover_image(el),

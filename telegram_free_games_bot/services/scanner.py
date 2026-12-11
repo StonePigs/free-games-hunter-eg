@@ -45,19 +45,107 @@ async def _insert_candidate(session: AsyncSession, cand: dict, game_title: str) 
     return {**cand, "id": row.id, "game_id": game.id}
 
 
+def _pick_itad_match(results: list[dict], title: str) -> str | None:
+    """Best ITAD UUID for a title: exact normalized match first, then a
+    contains-match, then a single result. Anything else -> None (a wrong
+    game would mean a wrong price)."""
+    if not results:
+        return None
+    want = normalize_title(title)
+    for row in results:
+        if normalize_title(row.get("title") or "") == want and row.get("id"):
+            return row["id"]
+    for row in results:
+        other = normalize_title(row.get("title") or "")
+        if (want and other and (want in other or other in want)) and row.get("id"):
+            return row["id"]
+    if len(results) == 1 and results[0].get("id"):
+        return results[0]["id"]
+    return None
+
+
+async def _verify_epic_zero_price(itad: ITADClient, cand: dict, region: str) -> dict | None:
+    """Verify an Epic vault item whose feed price is 0/0 (e.g. Skull and
+    Bones Deluxe Edition, Dec 2026: the store shows -100% / $29.99 Free
+    until 2026-12-17, but the feed carries no price at all).
+
+    Primary: ITAD prices for the Epic shop (real original price, EGP for
+    EG) + history-low proof it was paid before. Fallback: the item is in
+    Epic's own free-games vault with an ACTIVE promotion window — that
+    membership is itself the proof it is a genuine limited-time free
+    offer; the original price stays unknown (0.0, displayed as "—").
+    """
+    title = cand["title"]
+    if itad.enabled:
+        try:
+            results = await itad.search(title, limit=5)
+            itad_id = _pick_itad_match(results, title)
+            if itad_id:
+                shop_map = await itad.shop_map()
+                epic_shop = next((sid for name, sid in shop_map.items()
+                                  if "epic" in name), None)
+                if epic_shop:
+                    prices = await itad.prices([itad_id], country=region,
+                                               shops=[epic_shop])
+                    row = None
+                    if prices:
+                        for deal in (prices[0].get("deals") or []):
+                            if (deal.get("shop") or {}).get("id") == epic_shop:
+                                row = deal
+                                break
+                    if row:
+                        original = (row.get("regular") or {}).get("amount")
+                        current = (row.get("price") or {}).get("amount")
+                        lows = await itad.history_low([itad_id], country=region)
+                        hist_regular = None
+                        if lows:
+                            hist_regular = ((lows[0].get("low") or {}).get("regular") or {}).get("amount")
+                        check = verify_free_offer(
+                            title=title,
+                            original_price=float(original) if original is not None else None,
+                            current_price=float(current) if current is not None else None,
+                            discount_pct=row.get("cut"),
+                            history_max_price=float(hist_regular) if hist_regular else None)
+                        if check.ok:
+                            return {**cand,
+                                    "original_price": float(original),
+                                    "current_price": float(current),
+                                    "currency": (row.get("price") or {}).get("currency") or "EGP",
+                                    "discount_pct": int(row.get("cut") or 100),
+                                    "free_to_keep": True, "verified": True,
+                                    "verify_reason": "ok_itad",
+                                    "source": "epic_feed+itad"}
+        except Exception:  # noqa: BLE001 — ITAD failure falls through to the vault rule
+            logger.exception("Epic zero-price ITAD verification failed for %s", title)
+    if cand.get("is_vault") and cand.get("has_active_promo"):
+        return {**cand, "original_price": 0.0, "current_price": 0.0,
+                "currency": "EGP", "discount_pct": 100,
+                "free_to_keep": True, "verified": True,
+                "verify_reason": "epic_vault", "source": "epic_feed"}
+    return None
+
+
 async def scan_epic(session: AsyncSession, itad: ITADClient, region: str = "EG") -> list[dict]:
     started = time.monotonic()
     new: list[dict] = []
     try:
         candidates = await epic_src.fetch_epic_candidates(country=region)
         for cand in candidates:
-            # History confirmation: Epic feed alone cannot prove "was paid"
-            # when original==0 (Skull & Bones trap). verified flag already
-            # requires original>0; ITAD history is a second check when available.
             if cand.get("free_to_keep"):
                 inserted = await _insert_candidate(session, cand, cand["title"])
                 if inserted:
                     new.append(inserted)
+            elif (cand.get("current_price") == 0
+                  and (cand.get("original_price") or 0) <= 0
+                  and cand.get("has_active_promo")):
+                # Vault item with a 0/0 feed price: verify against ITAD
+                # (or the vault rule) instead of silently dropping it —
+                # this is how Skull and Bones Deluxe Edition was missed.
+                verified = await _verify_epic_zero_price(itad, cand, region)
+                if verified:
+                    inserted = await _insert_candidate(session, verified, verified["title"])
+                    if inserted:
+                        new.append(inserted)
         await repo.log_scan(session, "epic", "ok", len(candidates), len(new), None,
                             int((time.monotonic() - started) * 1000))
     except Exception as exc:  # noqa: BLE001

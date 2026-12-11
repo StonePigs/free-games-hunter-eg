@@ -50,7 +50,12 @@ def normalize_url(url: str) -> str:
 def get_engine(url: str):
     global _engine
     if _engine is None:
-        _engine = create_async_engine(normalize_url(url), echo=False, future=True)
+        # pool_pre_ping: Neon suspends compute after ~5 min idle, so a
+        # pooled connection can be dead when the next command arrives
+        # (live 2026-12-11: "connection is closed" killed one /start).
+        # Pre-ping recycles dead connections instead of failing the update.
+        _engine = create_async_engine(normalize_url(url), echo=False, future=True,
+                                      pool_pre_ping=True)
     return _engine
 
 

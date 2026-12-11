@@ -17,6 +17,8 @@ from ...services.normalizer import normalize_title
 from ...services.price_compare import build_comparison, comparison_text
 
 router = Router()
+# user ids waiting to type a game name after tapping 🔍 بحث
+PENDING_SEARCH: set[int] = set()
 
 
 @router.message(Command("search"))
@@ -27,6 +29,24 @@ async def cmd_search(message: Message, cache, session_factory, settings):
         from ..i18n import t
         await message.answer(t("search_prompt", lang))
         return
+    await _run_search(message, query, lang, cache, session_factory, settings)
+
+
+@router.message(lambda m: m.from_user and m.from_user.id in PENDING_SEARCH
+               and m.text and not m.text.startswith("/"))
+async def on_search_text(message: Message, cache, session_factory, settings):
+    """The 🔍 button asked for a name; this message IS the name."""
+    from .wishlist import _PENDING as _WISH_PENDING
+    if message.from_user.id in _WISH_PENDING:
+        return  # wishlist-add flow owns this message
+    PENDING_SEARCH.discard(message.from_user.id)
+    lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+    await _run_search(message, (message.text or "").strip(), lang,
+                      cache, session_factory, settings)
+
+
+async def _run_search(message: Message, query: str, lang: str, cache,
+                      session_factory, settings):
     cache_key = f"search:{lang}:{normalize_title(query)}"
     cached = cache.get(cache_key)
     if cached:

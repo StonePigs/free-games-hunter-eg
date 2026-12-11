@@ -30,8 +30,10 @@ async def _run_scan(session_factory, itad: ITADClient, platform: str, region: st
         fn = {"epic": scanner_svc.scan_epic, "steam": scanner_svc.scan_steam,
               "gog": scanner_svc.scan_gog}[platform]
         new = await fn(session, itad, region)
-        if new:
-            logger.info("Scan %s: %d new offer(s)", platform, len(new))
+        # Always log — a silent 0-new scan is indistinguishable from a
+        # scan that never ran (live 2026-12-11: Epic/GOG looked dead in
+        # the logs only because they found nothing).
+        logger.info("Scan %s: %d new offer(s)", platform, len(new))
         return new
 
 

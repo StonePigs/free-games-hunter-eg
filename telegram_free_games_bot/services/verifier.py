@@ -1,8 +1,13 @@
 """The strict 100%-OFF verifier — the heart of the bot (Phase 0).
 
 A game is a real "free to keep" offer ONLY if ALL of these hold:
-  * original_price > 0            (Phase 0 trap: Skull and Bones Deluxe
-                                   Edition had original == 0 — must reject)
+  * original_price > 0            (an original of 0 in the FEED does not
+                                   by itself disprove an offer: Epic vault
+                                   items like Skull and Bones Deluxe
+                                   Edition carry no price in the feed but
+                                   are -100% on the store — those go
+                                   through ITAD verification / the vault
+                                   rule in the scanner, not this check)
   * current_price == 0
   * discount_pct >= 100 (or Epic's discountSetting == 0, i.e. pay 0%)
   * not a placeholder title ("Mystery Game …")

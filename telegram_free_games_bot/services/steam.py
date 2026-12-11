@@ -56,19 +56,31 @@ def parse_steam_appdetails(appid: int, data: dict, *, country: str = "EG") -> di
 
 async def fetch_steam_appdetails(appids: list[int], country: str = "EG",
                                  client: httpx.AsyncClient | None = None) -> dict[int, dict]:
-    """Batch appdetails (Steam allows comma-separated appids)."""
+    """Batch appdetails (Steam allows comma-separated appids).
+
+    Live 2026-12-11: a batch of 4 valid appids returned HTTP 400 while
+    each appid alone returned 200 success=true — one bad batch must not
+    sink the whole Steam scan, so anything the batch misses is retried
+    one appid at a time.
+    """
     own = client is None
     client = client or make_client()
     out: dict[int, dict] = {}
     try:
         data = await fetch_json(client, APPDATAILS_URL, params={
             "appids": ",".join(str(a) for a in appids), "cc": country.lower(), "l": "english"})
-        if not isinstance(data, dict):
-            return out
-        for appid in appids:
-            parsed = parse_steam_appdetails(appid, data, country=country)
-            if parsed:
-                out[appid] = parsed
+        if isinstance(data, dict):
+            for appid in appids:
+                parsed = parse_steam_appdetails(appid, data, country=country)
+                if parsed:
+                    out[appid] = parsed
+        for appid in [a for a in appids if a not in out]:
+            data1 = await fetch_json(client, APPDATAILS_URL, params={
+                "appids": str(appid), "cc": country.lower(), "l": "english"})
+            if isinstance(data1, dict):
+                parsed = parse_steam_appdetails(appid, data1, country=country)
+                if parsed:
+                    out[appid] = parsed
         return out
     finally:
         if own:
