@@ -73,12 +73,21 @@ def init_engine(url: str):
     return engine, session_factory
 
 
-async def init_db(url: str) -> None:
-    """Create all tables (and the data/ dir for the default SQLite file)."""
+async def init_db(url: str):
+    """Create all tables (and the data/ dir for the default SQLite file).
+
+    Returns ``(engine, session_factory)`` — callers MUST use the returned
+    factory. The module-level ``session_factory`` name is bound at import
+    time (``None``) and is NOT updated by ``init_engine``'s rebinding in
+    a way that reaches ``from .database import session_factory`` imports:
+    that stale binding was the live Railway bug (every handler and every
+    scan job crashed with ``TypeError: 'NoneType' object is not callable``).
+    """
     if url.startswith("sqlite"):
         path = url.split("sqlite+aiosqlite:///")[-1]
         directory = os.path.dirname(os.path.abspath(path))
         os.makedirs(directory, exist_ok=True)
-    eng, _ = init_engine(url)
+    eng, sf = init_engine(url)
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    return eng, sf

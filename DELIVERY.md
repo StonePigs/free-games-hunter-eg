@@ -244,3 +244,28 @@ got silence on first attempts — the Railway logs were being checked
 for the cause (suspect: an old deployment still polling alongside the
 new one, or another live-only failure). See the live-log findings
 before the next redeploy.
+
+## v1.0.3 hotfix — session_factory was None everywhere (ROOT CAUSE, found in Railway logs 2026-12-11 21:41)
+
+The Railway logs proved the real cause of the silent /start, /free and
+every other command, plus all scheduled scans (58x
+`TypeError: 'NoneType' object is not callable` in the deployment
+window): main.py did `from .database import init_db, session_factory`
+then `sf = session_factory` — but that name is bound at import time
+(None) and `init_engine`'s rebinding inside `db.py` never reaches it.
+So the dispatcher AND the scheduler both received `None`. The bot
+kept polling, the middlewares silently skipped their DB reads
+(`if session_factory is not None`), the cooldown replies still worked
+(they need no DB), and not a single row was ever written to Neon.
+The v1.0.1/v1.0.2 handler fixes were correct but could never work
+while the factory itself was None — and the local tests passed because
+they used the `get_session_factory()` getter, not main.py's binding.
+Fix: `init_db()` now returns `(engine, session_factory)` and main.py
+uses the returned factory (`_, sf = await init_db(...)`); the stale
+import is removed. Regression tests in `tests/test_main_wiring.py`:
+init_db returns a working factory that can query, and main.py must
+not import `session_factory` from `.database`.
+Tests: **50 passed**.
+Note: with the factory fixed, the first scheduled scan (Epic 10m /
+Steam+GOG 15m) is also the first live proof of the ITAD key from
+Railway's IP.

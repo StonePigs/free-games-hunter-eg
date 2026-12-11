@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from .bot.dispatcher import build_dispatcher
 from .config import get_settings
-from .database import init_db, session_factory
+from .database import init_db
 from .database import repositories as repo
 from .database.models import User, UserPref, WishlistItem
 from .scheduler.jobs import build_scheduler
@@ -105,8 +105,12 @@ async def main() -> None:
     except (OSError, ValueError) as exc:
         logger.warning("Health endpoint could not start: %s (polling continues)", exc)
         health_runner = None
-    await init_db(settings.DATABASE_URL)
-    sf = session_factory
+    # Use the factory init_db RETURNS. Never `from .database import
+    # session_factory` — that name is bound at import time (None) and
+    # stays None; the live bot passed None into the dispatcher and the
+    # scheduler, so every command and every scan crashed with
+    # "TypeError: 'NoneType' object is not callable".
+    _, sf = await init_db(settings.DATABASE_URL)
     # aiohttp does not use env proxies by default; in proxied environments
     # (this VM's egress proxy, some VPS setups) a direct TLS attempt to
     # api.telegram.org fails with SSL WRONG_VERSION_NUMBER. Pass the env
