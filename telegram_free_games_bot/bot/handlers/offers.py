@@ -10,7 +10,7 @@ from ...database.models import Offer
 from ...utils.formatting import offer_card_text
 from ..i18n import t
 from ..keyboards.common import back_keyboard, offer_keyboard
-from .common import show, user_lang
+from .common import show, view_user
 
 router = Router()
 
@@ -46,15 +46,10 @@ async def _send_offers(message: Message, offers: list[Offer], lang: str,
         await message.answer(text, reply_markup=kb)
 
 
-async def _lang_of(message: Message, session_factory) -> str:
-    return await user_lang(session_factory, message.from_user.id,
-                           (message.from_user.language_code or "ar")[:2]
-                           if message.from_user else "ar")
-
-
 @router.message(Command("free", "today", "new"))
-async def cmd_free(message: Message, cache, session_factory, edit: bool = False):
-    lang = await _lang_of(message, session_factory)
+async def cmd_free(message: Message, cache, session_factory, edit: bool = False,
+                   user_id: int | None = None, lang: str | None = None):
+    _uid, lang = await view_user(session_factory, message, user_id, lang)
     cache_key = f"free:{lang}"
     cached = cache.get(cache_key)
     if cached is not None:
@@ -68,7 +63,7 @@ async def cmd_free(message: Message, cache, session_factory, edit: bool = False)
 
 @router.message(Command("steam", "epic", "gog"))
 async def cmd_platform(message: Message, session_factory):
-    lang = await _lang_of(message, session_factory)
+    _uid, lang = await view_user(session_factory, message)
     platform = message.text.lstrip("/").split()[0].lower()
     async with session_factory() as session:
         offers = await repo.active_offers(session, platform=platform, limit=10)
@@ -77,16 +72,17 @@ async def cmd_platform(message: Message, session_factory):
 
 @router.message(Command("ending"))
 async def cmd_ending(message: Message, session_factory):
-    lang = await _lang_of(message, session_factory)
+    _uid, lang = await view_user(session_factory, message)
     async with session_factory() as session:
         offers = await repo.ending_soon(session, hours=72, limit=10)
     await _send_offers(message, offers, lang)
 
 
 @router.message(Command("hurry"))
-async def cmd_hurry(message: Message, session_factory, edit: bool = False):
+async def cmd_hurry(message: Message, session_factory, edit: bool = False,
+                    user_id: int | None = None, lang: str | None = None):
     """Offers ending in <24h, one message, soonest first."""
-    lang = await _lang_of(message, session_factory)
+    _uid, lang = await view_user(session_factory, message, user_id, lang)
     async with session_factory() as session:
         offers = await repo.ending_soon(session, hours=24, limit=10)
     if not offers:
@@ -101,7 +97,7 @@ async def cmd_hurry(message: Message, session_factory, edit: bool = False):
 
 @router.message(Command("history"))
 async def cmd_history(message: Message, session_factory):
-    lang = await _lang_of(message, session_factory)
+    _uid, lang = await view_user(session_factory, message)
     async with session_factory() as session:
         from sqlalchemy import select
         rows = list((await session.execute(
@@ -112,5 +108,8 @@ async def cmd_history(message: Message, session_factory):
         return
     lines = [t("history_title", lang)]
     for offer in rows:
-        lines.append(f"• {offer.title} ({offer.platform.upper()}) — was {offer.original_price:,.0f} {offer.currency}")
+        lines.append(t("history_line", lang, title=offer.title,
+                       platform=offer.platform.upper(),
+                       price=f"{offer.original_price:,.0f}",
+                       currency=offer.currency))
     await message.answer("\n".join(lines))

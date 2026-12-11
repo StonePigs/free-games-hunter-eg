@@ -28,12 +28,12 @@ async def test_claim_adds_to_savings_once(session_factory):
         assert await claim_offer(session, 1, 10, 1500.0, "EGP") is True
         assert await claim_offer(session, 1, 10, 1500.0, "EGP") is False  # duplicate
         assert await claim_offer(session, 1, 11, 900.0, "EGP") is True
-        total, count, unknown = await user_savings(session, 1)
-        assert total == 2400.0 and count == 2 and unknown == 0
+        totals, count, unknown = await user_savings(session, 1)
+        assert totals == {"EGP": 2400.0} and count == 2 and unknown == 0
         assert await is_claimed(session, 1, 10) is True
         assert await unclaim_offer(session, 1, 10) is True
-        total, count, unknown = await user_savings(session, 1)
-        assert total == 900.0 and count == 1
+        totals, count, unknown = await user_savings(session, 1)
+        assert totals == {"EGP": 900.0} and count == 1
 
 
 async def test_offer_insert_dedup(session_factory):
@@ -67,13 +67,13 @@ async def test_zero_price_claim_counts_as_unknown(session_factory):
         await session.commit()
         offer_id = offer.id
         assert await claim_offer(session, 111, offer_id, 0.0, "EGP")
-        total, count, unknown = await user_savings(session, 111)
-        assert count == 1 and unknown == 1 and total == 0.0
+        totals, count, unknown = await user_savings(session, 111)
+        assert count == 1 and unknown == 1 and totals == {}
         # the admin "fix prices" flow repairs the offer row later
         offer.original_price = 29.99
         await session.commit()
-        total, count, unknown = await user_savings(session, 111)
-        assert count == 1 and unknown == 0 and total == pytest.approx(29.99)
+        totals, count, unknown = await user_savings(session, 111)
+        assert count == 1 and unknown == 0 and totals["EGP"] == pytest.approx(29.99)
 
 
 async def test_wishlist_limit_default_3_and_admin_unlimited(session_factory):
@@ -85,3 +85,15 @@ async def test_wishlist_limit_default_3_and_admin_unlimited(session_factory):
         assert await repo.get_scan_minutes(session, "steam") == 15
         await repo.set_config(session, "steam_scan_minutes", "5")  # below minimum
         assert await repo.get_scan_minutes(session, "steam") == 10  # enforced minimum
+
+
+async def test_savings_totals_are_per_currency(session_factory):
+    """A USD claim and an EGP claim must NOT be added into one fake
+    'EGP' number — the user caught a $24.29 Steam DLC being summed
+    as if it were pounds."""
+    async with session_factory() as session:
+        assert await claim_offer(session, 7, 20, 24.29, "USD")
+        assert await claim_offer(session, 7, 21, 150.0, "EGP")
+        totals, count, unknown = await user_savings(session, 7)
+        assert count == 2 and unknown == 0
+        assert totals == {"USD": pytest.approx(24.29), "EGP": pytest.approx(150.0)}

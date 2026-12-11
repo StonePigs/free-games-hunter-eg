@@ -60,8 +60,8 @@ async def test_repair_zero_prices_backfills_offer_and_claim(session_factory):
         await session.commit()
         offer_id = offer.id
         await claim_offer(session, 111, offer_id, 0.0, "EGP")
-        total, count, unknown = await user_savings(session, 111)
-        assert (count, unknown) == (1, 1)
+        totals, count, unknown = await user_savings(session, 111)
+        assert (count, unknown) == (1, 1) and totals == {}
         result = await repair_zero_prices(session, FakeITAD(), "EG")
         assert result == {"total": 1, "fixed": 1}
         offer = await session.get(Offer, offer_id)
@@ -70,8 +70,8 @@ async def test_repair_zero_prices_backfills_offer_and_claim(session_factory):
             __import__("sqlalchemy").select(UserClaim).where(
                 UserClaim.user_id == 111))).scalars().first()
         assert claim.original_price == pytest.approx(29.99)
-        total, count, unknown = await user_savings(session, 111)
-        assert unknown == 0 and total == pytest.approx(29.99)
+        totals, count, unknown = await user_savings(session, 111)
+        assert unknown == 0 and totals["EGP"] == pytest.approx(29.99)
 
 
 @pytest.mark.asyncio

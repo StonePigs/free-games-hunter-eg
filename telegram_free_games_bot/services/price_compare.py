@@ -28,10 +28,16 @@ def comparison_text(comp: dict, lang: str = "ar") -> str:
         cur = row.get("current_price")
         orig = row.get("original_price")
         disc = row.get("discount_pct") or 0
-        price_txt = "FREE" if cur == 0 else (f"{cur:,.2f} {row.get('currency', '')}" if cur is not None else "—")
-        orig_txt = f" (was {orig:,.2f})" if orig else ""
+        if cur == 0:
+            price_txt = "مجاني" if ar else "FREE"
+        elif cur is not None:
+            price_txt = f"{cur:,.2f} {row.get('currency', '')}"
+        else:
+            price_txt = "—"
+        orig_txt = f" ({'كان' if ar else 'was'} {orig:,.2f})" if orig else ""
+        disc_txt = f"خصم {disc}%" if ar else f"{disc}% OFF"
         star = " ⭐" if row["platform"] == comp["best_platform"] else ""
-        lines.append(f"• {plat}: <b>{price_txt}</b>{orig_txt} — {disc}% OFF{star}")
+        lines.append(f"• {plat}: <b>{price_txt}</b>{orig_txt} — {disc_txt}{star}")
     if comp["best_platform"]:
         lines.append("🏆 " + (f"أفضل عرض: {comp['best_platform'].upper()}" if ar else f"Best deal: {comp['best_platform'].upper()}"))
     return "\n".join(lines)

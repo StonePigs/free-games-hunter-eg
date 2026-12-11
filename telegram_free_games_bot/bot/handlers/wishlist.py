@@ -18,7 +18,7 @@ from ...database.models import WishlistItem
 from ...services.normalizer import normalize_title
 from ..i18n import t
 from ..keyboards.common import back_keyboard
-from .common import show, user_lang
+from .common import show, user_lang, view_user
 
 router = Router()
 # user_id -> title waiting for a threshold choice
@@ -26,9 +26,9 @@ _PENDING: dict[int, str] = {}
 
 
 @router.message(Command("wishlist"))
-async def cmd_wishlist(message: Message, session_factory, settings, edit: bool = False):
-    lang = await user_lang(session_factory, message.from_user.id,
-                           (message.from_user.language_code or "ar")[:2])
+async def cmd_wishlist(message: Message, session_factory, settings, edit: bool = False,
+                       user_id: int | None = None, lang: str | None = None):
+    uid, lang = await view_user(session_factory, message, user_id, lang)
     text = (message.text or "").strip()
     # menu buttons address this handler with the menu message — its text
     # is not a command, so always show the list in that case
@@ -38,18 +38,18 @@ async def cmd_wishlist(message: Message, session_factory, settings, edit: bool =
         parts = text.split(maxsplit=2)
         sub = parts[1].lower() if len(parts) > 1 else "list"
     async with session_factory() as session:
-        is_admin = message.from_user.id in settings.admin_ids
+        is_admin = uid in settings.admin_ids
         if sub == "add" and len(parts) > 2:
             title = parts[2].strip()
             limit = await repo.get_wishlist_limit(session, is_admin)
             count = (await session.execute(
-                select(WishlistItem).where(WishlistItem.user_id == message.from_user.id)
+                select(WishlistItem).where(WishlistItem.user_id == uid)
             )).scalars().all()
             if limit is not None and len(count) >= limit:
                 await show(message, t("wishlist_limit", lang, limit=limit),
                            reply_markup=back_keyboard(lang), edit=edit)
                 return
-            _PENDING[message.from_user.id] = title
+            _PENDING[uid] = title
             kb = InlineKeyboardBuilder()
             for pct in (100, 90, 75, 50):
                 kb.button(text=f"{pct}%", callback_data=f"wish:threshold:{pct}")
@@ -61,7 +61,7 @@ async def cmd_wishlist(message: Message, session_factory, settings, edit: bool =
         if sub in ("remove", "del", "rm") and len(parts) > 2:
             title = parts[2].strip()
             row = (await session.execute(select(WishlistItem).where(
-                WishlistItem.user_id == message.from_user.id,
+                WishlistItem.user_id == uid,
                 WishlistItem.normalized_title == normalize_title(title)))).scalar_one_or_none()
             if row:
                 await session.delete(row)
@@ -73,12 +73,12 @@ async def cmd_wishlist(message: Message, session_factory, settings, edit: bool =
                            reply_markup=back_keyboard(lang), edit=edit)
             return
         items = list((await session.execute(
-            select(WishlistItem).where(WishlistItem.user_id == message.from_user.id))).scalars().all())
+            select(WishlistItem).where(WishlistItem.user_id == uid))).scalars().all())
     if not items:
         await show(message, t("wishlist_empty", lang),
                    reply_markup=back_keyboard(lang), edit=edit)
         return
-    lines = ["📝 <b>Wishlist</b>"]
+    lines = [t("wishlist_title", lang)]
     for item in items:
         lines.append(f"• {item.title} — ≥{item.min_discount_pct}%")
     await show(message, "\n".join(lines), reply_markup=back_keyboard(lang), edit=edit)

@@ -16,8 +16,9 @@ from sqlalchemy import select
 from ...database.models import Offer
 from ...services.itad import ITADClient
 from ...services.normalizer import GENRES
+from ...utils.formatting import genre_label
 from ..i18n import t
-from .common import show, user_lang
+from .common import show, user_lang, view_user
 
 router = Router()
 THRESHOLDS = (50, 75, 90, 95, 100)
@@ -33,15 +34,19 @@ def _genre_keyboard(pct: int, lang: str):
     kb = InlineKeyboardBuilder()
     kb.button(text="🌍 " + t("deals_all", lang), callback_data=f"deals:genre:ALL:{pct}")
     for genre in GENRES:
-        kb.button(text=genre, callback_data=f"deals:genre:{genre}:{pct}")
+        kb.button(text=genre_label(genre, lang), callback_data=f"deals:genre:{genre}:{pct}")
     _back_row(kb, lang)
     kb.adjust(2)
     return kb.as_markup()
 
 
 @router.message(Command("deals"))
-async def cmd_deals(message: Message, edit: bool = False):
-    lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+async def cmd_deals(message: Message, session_factory=None, edit: bool = False,
+                    user_id: int | None = None, lang: str | None = None):
+    if lang is None and session_factory is not None:
+        _uid, lang = await view_user(session_factory, message, user_id, lang)
+    elif lang is None:
+        lang = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
     kb = InlineKeyboardBuilder()
     for pct in THRESHOLDS:
         kb.button(text=f"{pct}%+", callback_data=f"deals:discount:{pct}")
@@ -104,9 +109,10 @@ async def cb_genre(callback: CallbackQuery, settings, session_factory):
                 continue
             price = inner.get("price") or {}
             regular = inner.get("regular") or {}
-            lines.append(f"• {deal.get('title')} — {cut}% OFF, "
-                         f"{price.get('amount')} {price.get('currency') or ''} "
-                         f"(was {regular.get('amount')})")
+            lines.append(t("deals_line", lang, title=deal.get("title"),
+                           cut=cut, price=price.get("amount"),
+                           currency=price.get("currency") or "",
+                           was=regular.get("amount")))
     async with session_factory() as session:
         rows = list((await session.execute(
             select(Offer).where(Offer.status == "active", Offer.discount_pct >= pct).limit(20)
@@ -114,13 +120,15 @@ async def cb_genre(callback: CallbackQuery, settings, session_factory):
     for offer in rows:
         if genre != "ALL" and genre.lower() not in (offer.genres or "").lower():
             continue
-        lines.append(f"• {offer.title} ({offer.platform.upper()}) — FREE 100% OFF")
+        lines.append(t("deals_line_free", lang, title=offer.title,
+                       platform=offer.platform.upper()))
     from ..keyboards.common import back_keyboard
     if not lines:
         await callback.message.edit_text(t("deals_no_match", lang),
                                          reply_markup=back_keyboard(lang))
     else:
-        header = f"💸 <b>{pct}%+ {genre}</b>\n\n"
+        genre_txt = t("deals_all", lang) if genre == "ALL" else genre_label(genre, lang)
+        header = f"💸 <b>{pct}%+ {genre_txt}</b>\n\n"
         await callback.message.edit_text(header + "\n".join(lines[:20]),
                                          reply_markup=back_keyboard(lang))
     await callback.answer()

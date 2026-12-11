@@ -455,3 +455,64 @@ message), the claim/savings bug, and mixed Arabic/English strings.
   Bot API after this deploy.
 
 Tests: **71 passed**.
+
+## v1.2.1 — the menu was rendering for the BOT, not the user (built 2026-12-11 ~23:30)
+
+The owner reported: he picked English, but savings/settings/wishlist/
+deals/search/current-offers all stayed Arabic — and /mysavings showed
+0 games / 0 EGP after claiming. Both symptoms had ONE root cause.
+
+### Root cause
+In real Telegram, `callback.message.from_user` is the BOT, never the
+tapping user. Every menu view read the user id and the language off
+that message, so every view rendered for the bot: no saved language
+(fell back to Arabic), no UserPref (empty settings), no claims
+(0 games, 0 EGP). The v1.2.0 summary had flagged this exact bug as
+"must fix before shipping" — it shipped unfixed. The claim itself was
+fine (cb_claim always used callback.from_user.id), which is why the
+card showed "Claimed" while savings showed 0.
+
+### Fix
+- New helper `bot/handlers/common.py:view_user()` — every view takes
+  explicit (user_id, lang) when called from a menu callback; commands
+  still derive them from their own message. Applied to free, hurry,
+  deals, wishlist, savings, settings, language, region.
+- Dispatcher tests now build callback messages the way Telegram does
+  (from_user = the bot, id 9267141911) and prove the fix: an English
+  user with a $24.29 USD claim sees English settings, an English
+  language picker, and savings "1 game, 24.29 USD" from the menu.
+- New per-currency savings totals: a USD claim and an EGP claim are
+  no longer added into one fake "EGP" number (the owner's screenshot
+  was a $24.29 Steam DLC). `user_savings` returns
+  (totals_by_currency, count, unknown); the view lists one line per
+  currency.
+
+### Language purity, continued
+- Offer card: the "Free to Keep" line mixed English into the Arabic
+  card (the owner's screenshot caught it) — now fully localized, and
+  the Arabic "Now" line says مجاني / خصم 100% instead of FREE / % OFF.
+- Genre names are translated (أكشن، مغامرات، قصصية…) in cards, deals
+  pickers and results. Region picker shows the region name in the
+  user's language (name_en already existed, it was just never used).
+- /history "was …", deals result lines, wishlist title, and the
+  cross-platform comparison (FREE / was / % OFF) are all localized now.
+
+### Offer buttons redesigned
+- The old card had TWO buttons ("Get it free" and "Store") pointing
+  at the same URL. Now: [🎁 Get it free] + [🔍 Details] [✅ Claimed it].
+- Details is now DLC-aware and edits in place: it says plainly whether
+  the offer is a full game, a DLC (naming the base game it needs) or a
+  bundle. For a DLC it links the base game too — the KNOWN free-offer
+  URL when the base game is free in our DB right now (both free, both
+  one tap away), otherwise the platform's own search page for the base
+  game (a real search URL, never an invented game page). A full game
+  instead gets "Same game on other stores" (live ITAD comparison).
+  Details has its own [⬅️ Back to offer] button.
+
+### /start menu
+- New 📋 Commands button (menu:help) — shows the command list in the
+  same message, admin-aware (admins see /status and /admin, others
+  don't).
+
+Tests: **75 passed** (71 + 4 new: per-currency savings, menu-user
+regression, DLC details base-game link, menu help).

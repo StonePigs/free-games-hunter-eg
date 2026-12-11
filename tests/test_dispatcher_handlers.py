@@ -28,6 +28,7 @@ class StubSession(BaseSession):
         self.calls: list[str] = []
         self.texts: list[str] = []
         self.edits: list[str] = []
+        self.markups: list = []  # reply_markup of every send/edit call
 
     async def close(self):
         pass
@@ -39,6 +40,8 @@ class StubSession(BaseSession):
             self.texts.append(getattr(method, "text", "") or "")
         if name in ("editMessageText", "editMessageCaption"):
             self.edits.append(getattr(method, "text", "") or getattr(method, "caption", "") or "")
+        if name in ("sendMessage", "editMessageText", "editMessageCaption", "sendPhoto"):
+            self.markups.append(getattr(method, "reply_markup", None))
         if name == "getChatMember":
             # a raw dict comes back unparsed (member.status then raises
             # AttributeError and the subscription gate treats everyone as
@@ -68,6 +71,24 @@ def _msg(text, uid=ADMIN_ID):
     return Message(message_id=1, date=1700000000,
                    chat=Chat(id=uid, type="private"),
                    from_user=_user(uid), text=text)
+
+
+BOT_ID = 9267141911
+
+
+def _bot_user():
+    return User(id=BOT_ID, is_bot=True, first_name="FreeGamesHunterEG_bot",
+                username="FreeGamesHunterEG_bot")
+
+
+def _bot_msg(text="x"):
+    """A message as it really arrives inside a CallbackQuery: sent BY
+    the bot, so from_user is the bot. Tests that build callbacks with
+    _msg() (from_user = the tapping user) mask the bug where a view
+    reads the user/language off the message and renders for the bot."""
+    return Message(message_id=1, date=1700000000,
+                   chat=Chat(id=ADMIN_ID, type="private"),
+                   from_user=_bot_user(), text=text)
 
 
 @pytest.fixture(scope="module")
@@ -152,12 +173,12 @@ async def test_menu_buttons_render_real_views(dp):
             ("cb-menu-1", "menu:settings", 20),
             ("cb-menu-2", "menu:free", 21)):
         cb = CallbackQuery(id=cb_id, from_user=_user(), chat_instance="ci",
-                           data=data, message=_msg("x"))
+                           data=data, message=_bot_msg())
         await dp.feed_update(bot, Update(update_id=update_id, callback_query=cb))
     assert "editMessageText" in session.calls, session.calls
     assert session.calls.count("sendMessage") == 0, session.calls
     cb = CallbackQuery(id="cb-menu-3", from_user=_user(), chat_instance="ci",
-                       data="menu:main", message=_msg("x"))
+                       data="menu:main", message=_bot_msg())
     await dp.feed_update(bot, Update(update_id=22, callback_query=cb))
     assert "editMessageText" in session.calls, session.calls
 
@@ -174,7 +195,7 @@ async def test_menu_settings_language_returns_to_settings(dp):
             ("cb-nav-2", "menu:language", 61),
             ("cb-nav-3", "lang:en", 62)):
         cb = CallbackQuery(id=cb_id, from_user=_user(), chat_instance="ci",
-                           data=data, message=_msg("x"))
+                           data=data, message=_bot_msg())
         await dp.feed_update(bot, Update(update_id=update_id, callback_query=cb))
     assert session.calls.count("sendMessage") == 0, session.calls
     assert len(session.edits) >= 3, session.edits
@@ -189,7 +210,7 @@ async def test_menu_search_pending_flow(dp):
     session = StubSession()
     bot = _bot(session)
     cb = CallbackQuery(id="cb-search-1", from_user=_user(), chat_instance="ci",
-                       data="menu:search", message=_msg("x"))
+                       data="menu:search", message=_bot_msg())
     await dp.feed_update(bot, Update(update_id=30, callback_query=cb))
     sends_before = session.calls.count("sendMessage")
     await dp.feed_update(bot, Update(update_id=31, message=_msg("elden ring")))
@@ -248,3 +269,109 @@ def test_no_handler_uses_data_name():
     for path in sorted(handlers_dir.glob("*.py")):
         hits = [m for m in bare_data.finditer(path.read_text())]
         assert not hits, f"{path.name} still uses bare 'data'"
+
+
+async def _seed_user_en_with_claim(dp):
+    """Admin user: saved language English + one USD claim (a $24.29
+    Steam DLC, like the live World of Warships case). Idempotent — the
+    module shares one DB, so both tests that need it call this."""
+    from sqlalchemy import select
+    from telegram_free_games_bot.database import repositories as repo
+    from telegram_free_games_bot.database.models import Offer
+    from telegram_free_games_bot.services.savings import claim_offer, is_claimed
+    sf = dp["session_factory"]
+    async with sf() as session:
+        dlc = (await session.execute(
+            select(Offer).where(Offer.platform == "steam",
+                                Offer.external_id == "2440150"))).scalars().first()
+        if dlc is None:
+            game = await repo.get_or_create_game(session, "World of Warships", "world of warships")
+            session.add(Offer(game_id=game.id, platform="steam", external_id="552990",
+                              title="World of Warships", original_price=0.0, current_price=0.0,
+                              currency="USD", discount_pct=0,
+                              store_url="https://store.steampowered.com/app/552990/World_of_Warships/",
+                              status="active", kind="game"))
+            game2 = await repo.get_or_create_game(
+                session, "World of Warships — Starter Pack: Ishizuchi",
+                "world of warships starter pack ishizuchi")
+            dlc = Offer(game_id=game2.id, platform="steam", external_id="2440150",
+                        title="World of Warships — Starter Pack: Ishizuchi",
+                        original_price=24.29, current_price=0.0, currency="USD",
+                        discount_pct=100, store_url="https://store.steampowered.com/app/2440150/",
+                        status="active", kind="dlc")
+            session.add(dlc)
+            await session.commit()
+        user = await repo.upsert_user(session, ADMIN_ID, "Mostafa_Adel_01", "Mostafa", "en")
+        user.language = "en"
+        await session.commit()
+        if not await is_claimed(session, ADMIN_ID, dlc.id):
+            await claim_offer(session, ADMIN_ID, dlc.id, 24.29, "USD")
+        base = (await session.execute(
+            select(Offer).where(Offer.platform == "steam",
+                                Offer.external_id == "552990"))).scalars().first()
+        return dlc.id, base.id
+
+
+@pytest.mark.asyncio
+async def test_menu_views_use_tapping_user_not_bot(dp):
+    """v1.2.1 regression: the user picked English and claimed a game,
+    but every menu view stayed Arabic and /mysavings showed 0 — because
+    the views read user/language off callback.message.from_user, which
+    is the BOT. With bot-sender callback messages, savings must show
+    HIS claim (1 game, 24.29 USD) in English, and settings must be in
+    English with his real toggles."""
+    dlc_id, _base_id = await _seed_user_en_with_claim(dp)
+    session = StubSession()
+    bot = _bot(session)
+    _clear_cooldowns(dp)
+    for cb_id, data, update_id in (
+            ("cb-u-1", "menu:savings", 70),
+            ("cb-u-2", "menu:settings", 71),
+            ("cb-u-3", "menu:language", 72)):
+        cb = CallbackQuery(id=cb_id, from_user=_user(), chat_instance="ci",
+                           data=data, message=_bot_msg())
+        await dp.feed_update(bot, Update(update_id=update_id, callback_query=cb))
+    assert session.calls.count("sendMessage") == 0, session.calls
+    savings, settings_v, lang_v = session.edits[-3], session.edits[-2], session.edits[-1]
+    assert "How much did you save?" in savings, savings
+    assert "Games claimed: <b>1</b>" in savings, savings
+    assert "24.29" in savings and "USD" in savings, savings
+    assert "Settings" in settings_v and "Steam" in settings_v, settings_v
+    assert "Choose language" in lang_v, lang_v
+
+
+@pytest.mark.asyncio
+async def test_details_dlc_shows_base_game_link(dp):
+    """v1.2.1: a DLC's Details must name the base game and link it —
+    the known free-offer URL when the base game is free too, so both
+    links are one tap away. The old card had two buttons to the same URL."""
+    dlc_id, base_id = await _seed_user_en_with_claim(dp)
+    session = StubSession()
+    bot = _bot(session)
+    cb = CallbackQuery(id="cb-d-1", from_user=_user(), chat_instance="ci",
+                       data=f"details:{dlc_id}", message=_bot_msg())
+    await dp.feed_update(bot, Update(update_id=80, callback_query=cb))
+    assert session.edits, session.calls
+    text = session.edits[-1]
+    assert "World of Warships" in text, text
+    assert "DLC" in text, text
+    # the details keyboard carries BOTH links: the DLC's own "Get it
+    # free" URL and the base game's KNOWN free-offer URL (not a search
+    # page) — the old card had two buttons to the same URL
+    urls = [b.url for m in session.markups if m for row in m.inline_keyboard
+            for b in row if getattr(b, "url", None)]
+    assert any("552990" in u for u in urls), urls
+    assert any("2440150" in u for u in urls), urls
+    assert len(set(urls)) >= 2, urls
+
+
+@pytest.mark.asyncio
+async def test_menu_help_shows_commands(dp):
+    session = StubSession()
+    bot = _bot(session)
+    cb = CallbackQuery(id="cb-h-1", from_user=_user(), chat_instance="ci",
+                       data="menu:help", message=_bot_msg())
+    await dp.feed_update(bot, Update(update_id=90, callback_query=cb))
+    assert session.edits, session.calls
+    assert "/free" in session.edits[-1], session.edits
+    assert "Commands" in session.edits[-1] or "الأوامر" in session.edits[-1], session.edits

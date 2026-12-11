@@ -31,6 +31,23 @@ async def user_lang(session_factory, user_id: int, fallback: str = "ar") -> str:
     return fallback if fallback in ("ar", "en") else "ar"
 
 
+async def view_user(session_factory, message: Message, user_id: int | None = None,
+                    lang: str | None = None) -> tuple[int, str]:
+    """(user_id, lang) for a view, whether opened by a command or from the
+    menu. CRITICAL: ``callback.message.from_user`` is the BOT, never the
+    tapping user — a menu view that reads the user/language off the
+    message renders for the bot: wrong language, empty settings, 0
+    savings. That was the live v1.2.0 bug (user picked English, every
+    menu view stayed Arabic and /mysavings showed 0). Menu callbacks
+    must pass the tapping user's id/lang explicitly."""
+    uid = user_id if user_id is not None else (
+        message.from_user.id if message.from_user else 0)
+    if lang in ("ar", "en"):
+        return uid, lang
+    fb = (message.from_user.language_code or "ar")[:2] if message.from_user else "ar"
+    return uid, await user_lang(session_factory, uid, fb)
+
+
 async def show(message: Message, text: str, reply_markup=None, edit: bool = False):
     """Render one view. Menu navigation (edit=True) edits the SAME
     message in place — back/forward/settings all live in one message.
